@@ -1,6 +1,5 @@
 //! Asking a language model what a change means for the user's own config.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -62,25 +61,25 @@ fn word(package: &str) -> &str {
     name.split(['.', '@']).next().unwrap_or(name)
 }
 
-/// The files about a tool in a folder git tracks, its own before any that only
-/// name it. Untracked files are left out, since that is where secrets are, and
-/// so is Markdown, which is prose.
+/// The files about a tool in a folder git tracks, and then the lines around each
+/// mention of it in any other. Untracked files are left out, since that is where
+/// secrets are, and so is Markdown, which is prose.
 fn mentioning(folder: &Path, word: &str) -> Result<String> {
-    let tracked = shell::git(folder, &["ls-files", "--", ".", ":!*.md"])
+    let tracked = shell::git(folder, &["ls-files", "-z", "--", ".", ":!*.md"])
         .with_context(|| format!("{} has to be in a git repo", folder.display()))?;
     let is_named = |part: &str| part.trim_start_matches('.').split('.').next() == Some(word);
-    let own = tracked.lines().filter(|file| file.split('/').any(is_named));
-    // git grep fails where nothing matches.
-    let naming = ["grep", "-lwIF", "-e", word, "--", ".", ":!*.md"];
-    let naming = shell::git(folder, &naming).unwrap_or_default();
-    let mut added = BTreeSet::new();
     let mut text = String::new();
-    for file in own.chain(naming.lines()).filter(|file| added.insert(*file)) {
+    let mut others = vec![":!*.md".to_string()];
+    for file in tracked.split_terminator('\0').filter(|file| file.split('/').any(is_named)) {
         if let Ok(contents) = fs::read_to_string(folder.join(file)) {
             text += &["=== ", file, " ===\n", &contents, "\n"].concat();
         }
+        others.push(format!(":(exclude,literal){file}"));
     }
-    Ok(text)
+    let mut mentions = vec!["grep", "-wIF", "-C10", "--heading", "--break", "-e", word, "--", "."];
+    mentions.extend(others.iter().map(String::as_str));
+    // It fails where nothing matches.
+    Ok(text + &shell::git(folder, &mentions).unwrap_or_default())
 }
 
 #[cfg(test)]

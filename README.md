@@ -117,9 +117,10 @@ The `[settings]` table is for everything that isn't about one tool:
 | `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`                |
 | `config`          | the folders, each in a Git repo, with the config `explain` is about                         |
 
-With `explain` set, `e` asks what in the open release notes affects you. It sends the notes, and the
-files under `config` that mention the tool, to that command. Files Git doesn't track are never sent,
-as that is where secrets tend to be. Nothing is sent until you press `e`.
+With `explain` set, `e` asks what in the open release notes affects you. It sends that command the
+notes, the files under `config` that are named after the tool, and the lines around each mention of
+it in the rest. Files Git doesn't track are never sent, as that is where secrets tend to be. Nothing
+is sent until you press `e`.
 
 ### Updates that need a password
 
