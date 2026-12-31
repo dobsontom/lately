@@ -6,7 +6,7 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::history::Change;
-use crate::news::{Item, News};
+use crate::news::News;
 use crate::runner::{Job, Runner, State};
 use crate::text::{duration, notice, wrap};
 
@@ -97,9 +97,10 @@ pub fn run_lines(
 ) -> Vec<Line<'static>> {
     let jobs = &runner.jobs;
     let changes = jobs.iter().flat_map(|job| job.changes(news)).map(|i| &news.items[i]);
-    let (breaking, other): (Vec<&Item>, Vec<_>) = changes.partition(|item| item.is_breaking());
-    let changes = || breaking.iter().chain(&other).map(|item| &item.change);
-    let names = jobs.iter().map(|job| &job.tool.name).chain(changes().map(|change| &change.name));
+    let mut changes: Vec<_> = changes.map(|item| (item.is_breaking(), &item.change)).collect();
+    changes.sort_by_key(|(is_breaking, _)| !is_breaking);
+    let names = jobs.iter().map(|job| &job.tool.name);
+    let names = names.chain(changes.iter().map(|(_, change)| &change.name));
     let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
     let label = |mark: Span<'static>, name: &str| {
         vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
@@ -118,17 +119,14 @@ pub fn run_lines(
             lines.push(label.into_iter().chain(line.spans).collect());
         }
     }
-    if !lines.is_empty() && changes().next().is_some() {
+    if !lines.is_empty() && !changes.is_empty() {
         lines.push(Line::default());
     }
-    for Item { change, .. } in breaking {
-        let mut line = label("!".yellow().bold(), &change.name);
-        line.extend([amount(change), "   breaking change".yellow()]);
-        lines.push(line.into());
-    }
-    for Item { change, .. } in other {
-        let mut line = label(" ".into(), &change.name);
+    for (is_breaking, change) in changes {
+        let mark = if is_breaking { "!".yellow().bold() } else { " ".into() };
+        let mut line = label(mark, &change.name);
         line.push(amount(change));
+        line.extend(is_breaking.then(|| "   breaking change".yellow()));
         lines.push(line.into());
     }
     lines
