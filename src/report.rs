@@ -164,10 +164,11 @@ pub fn run_lines(
 pub fn verdict(runner: &Runner) -> Line<'static> {
     let count = |state| runner.jobs.iter().filter(|job| job.state == state).count();
     let (failed, cancelled) = (count(State::Failed), count(State::Cancelled));
-    let all = || runner.jobs.iter().flat_map(|job| &job.changes);
-    let changed = match all().count() {
+    let changed = match runner.changes().count() {
         0 => None,
-        n if all().all(|c| c.old.is_some() && c.new.is_some()) => Some(format!("{n} updated")),
+        n if runner.changes().all(|c| c.old.is_some() && c.new.is_some()) => {
+            Some(format!("{n} updated"))
+        }
         n => Some(format!("{n} changed")),
     };
     let counts = [

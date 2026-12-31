@@ -182,6 +182,10 @@ impl Runner {
         self.jobs.iter().all(|job| job.state == State::Passed)
     }
 
+    pub fn changes(&self) -> impl Iterator<Item = &Change> {
+        self.jobs.iter().flat_map(|job| &job.changes)
+    }
+
     /// Time spent with steps to run, so leaving the interface open adds none.
     pub fn elapsed(&self) -> Duration {
         self.active

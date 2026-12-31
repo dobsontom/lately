@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -28,7 +28,7 @@ use clap::{Parser, Subcommand};
 use config::Config;
 use history::State;
 use look::Look;
-use news::News;
+use news::{NOTES_WAIT, News};
 use runner::Runner;
 
 /// See what changed in the tools you've installed, and whether it matters to you.
@@ -74,7 +74,7 @@ fn run(cli: Cli) -> Result<bool> {
         return if is_interactive {
             ui::App::update(news, runner)
         } else {
-            Ok(update_plainly(&news, runner))
+            Ok(update_plainly(news, runner))
         };
     }
 
@@ -94,18 +94,27 @@ fn run(cli: Cli) -> Result<bool> {
 }
 
 /// With no terminal to draw on: each step as it ends, and then what they did.
-fn update_plainly(news: &News, mut runner: Runner) -> bool {
+fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const FAILURE_LINES: usize = 40;
-    while !runner.is_done() {
+    let mut done_at = None;
+    loop {
         for i in runner.tick() {
             let job = &runner.jobs[i];
             let time = text::duration(job.elapsed());
             println!("{} {} {time}", report::icon(job.state).content, job.step.name);
+            news.reload();
+        }
+        news.tick(None);
+        if runner.is_done() {
+            let waited = done_at.get_or_insert_with(Instant::now).elapsed();
+            if waited > NOTES_WAIT || !news.is_awaiting(runner.changes()) {
+                break;
+            }
         }
         thread::sleep(Duration::from_millis(20));
     }
     println!();
-    report::print_lines(&report::run_lines(&runner, news, FAILURE_LINES, usize::MAX));
+    report::print_lines(&report::run_lines(&runner, &news, FAILURE_LINES, usize::MAX));
     report::print_lines(&[report::verdict(&runner)]);
     runner.passed()
 }

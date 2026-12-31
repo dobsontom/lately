@@ -17,7 +17,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::look::Look;
-use crate::news::News;
+use crate::news::{NOTES_WAIT, News};
 use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
@@ -29,8 +29,6 @@ const MAX_WIDTH: u16 = 130;
 const MAX_HEIGHT: u16 = 32;
 const TICK: Duration = Duration::from_millis(80);
 const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
-/// How long a finished update waits to hear whether anything it brought breaks.
-const NOTES_WAIT: Duration = Duration::from_secs(5);
 /// How much of a failed step's log is left in the terminal.
 const FAILURE_LINES: usize = 12;
 
@@ -140,10 +138,8 @@ impl App {
             };
             if runner.is_done() {
                 let waited = done_at.get_or_insert_with(Instant::now).elapsed();
-                let mut changes = runner.jobs.iter().flat_map(|job| &job.changes);
-                let is_awaited =
-                    changes.any(|c| self.news.position(c).is_some_and(|i| self.news.is_awaited(i)));
-                if !is_awaited || waited > NOTES_WAIT || self.quit == Quit::Stopping {
+                let is_awaiting = waited < NOTES_WAIT && self.news.is_awaiting(runner.changes());
+                if !is_awaiting || self.quit == Quit::Stopping {
                     return Ok(false);
                 }
             }

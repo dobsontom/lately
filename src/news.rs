@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use jiff::Timestamp;
@@ -25,6 +26,9 @@ pub enum Loading<T> {
     Ready(T),
     Failed(String),
 }
+
+/// How long a finished update waits to hear whether anything it brought breaks.
+pub const NOTES_WAIT: Duration = Duration::from_secs(5);
 
 enum Message {
     Notes(usize, Result<Notes>),
@@ -94,9 +98,10 @@ impl News {
         self.changes.iter().rposition(|known| known == change)
     }
 
-    /// Whether it is still to be known if the change breaks anything.
-    pub fn is_awaited(&self, i: usize) -> bool {
-        self.can_break(i) && matches!(self.notes.get(&i), None | Some(Loading::Waiting))
+    /// Whether it is still to be known if any of the changes breaks something.
+    pub fn is_awaiting<'a>(&self, mut changes: impl Iterator<Item = &'a Change>) -> bool {
+        let is_unknown = |i| matches!(self.notes.get(&i), None | Some(Loading::Waiting));
+        changes.any(|c| self.position(c).is_some_and(|i| self.can_break(i) && is_unknown(i)))
     }
 
     pub fn is_unread(&self, i: usize) -> bool {
