@@ -141,6 +141,21 @@ impl State {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
+    /// Changes made since the check after an update last passed.
+    pub fn since_check(&self) -> Vec<Change> {
+        let passed = fs::read_to_string(self.dir.join("checked")).unwrap_or_default();
+        let Ok(passed) = passed.trim().parse::<Timestamp>() else {
+            return Vec::new();
+        };
+        self.history().into_iter().filter(|change| change.time > passed).collect()
+    }
+
+    pub fn mark_checked(&self) -> Result<()> {
+        let path = self.dir.join("checked");
+        fs::write(&path, format!("{}\n", Timestamp::now()))
+            .with_context(|| format!("could not write {}", path.display()))
+    }
+
     /// Every change, oldest first.
     pub fn history(&self) -> Vec<Change> {
         fs::read_to_string(self.dir.join("history.jsonl"))

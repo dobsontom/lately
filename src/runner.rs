@@ -15,7 +15,7 @@ use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 use crate::config::{Config, Tool};
 use crate::history::{Change, State as Saved};
-use crate::text::clean_line;
+use crate::text::{clean_line, notice};
 use crate::{look, shell};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +39,8 @@ pub struct Step {
     pub command: String,
     after: Vec<String>,
     pub can_cancel: bool,
+    /// The check runs after everything else.
+    is_check: bool,
 }
 
 pub struct Job {
@@ -46,6 +48,10 @@ pub struct Job {
     pub state: State,
     pub log: Log,
     pub changes: Vec<Change>,
+    /// Lines worth reading even though it passed.
+    pub notices: Vec<String>,
+    /// For a check that failed: what changed since it last passed.
+    pub suspects: Vec<Change>,
     started: Option<Instant>,
     took: Duration,
     child: Option<Child>,
@@ -61,6 +67,8 @@ impl Job {
             state: State::Waiting,
             log: Log::new(logs.join(format!("{}.log", step.name))),
             changes: Vec::new(),
+            notices: Vec::new(),
+            suspects: Vec::new(),
             started: None,
             took: Duration::ZERO,
             child: None,
@@ -118,7 +126,8 @@ impl Runner {
         let logs = saved.path("logs");
         fs::create_dir_all(&logs)
             .with_context(|| format!("could not create {}", logs.display()))?;
-        let jobs = config.tools.iter().filter_map(step).map(|step| Job::new(step, &logs)).collect();
+        let steps = config.tools.iter().filter_map(step).chain(check(&config));
+        let jobs = steps.map(|step| Job::new(step, &logs)).collect();
         let looking = config.tools.iter().map(|tool| {
             let name = tool.name.clone();
             let (config, saved) = (Arc::clone(&config), Arc::clone(&saved));
@@ -180,11 +189,16 @@ impl Runner {
 
     /// The steps a waiting one cannot start before.
     pub fn waits_for(&self, i: usize) -> Vec<&str> {
-        let after = &self.jobs[i].step.after;
+        let step = &self.jobs[i].step;
         self.jobs
             .iter()
-            .filter(|other| !other.state.is_over() && after.contains(&other.step.name))
-            .map(|other| other.step.name.as_str())
+            .map(|other| (other.state, &other.step))
+            .filter(|(state, other)| {
+                !state.is_over()
+                    && !other.is_check
+                    && (step.is_check || step.after.contains(&other.name))
+            })
+            .map(|(_, other)| other.name.as_str())
             .collect()
     }
 
@@ -217,8 +231,21 @@ impl Runner {
                     job.log.lines.push(format!("warning: could not tell what changed: {error:#}"));
                 }
             }
+            let hide = &self.config.settings.hide;
+            let is_hidden = |line: &String| hide.iter().any(|text| line.contains(text));
+            job.notices = job.log.all_lines().filter(|line| notice(line).is_some()).collect();
+            job.notices.retain(|line| !is_hidden(line));
             job.took = job.elapsed();
             job.state = state;
+            if job.step.is_check {
+                if state == State::Passed {
+                    if let Err(error) = self.saved.mark_checked() {
+                        job.notices.push(format!("warning: {error:#}"));
+                    }
+                } else {
+                    job.suspects = self.saved.since_check();
+                }
+            }
             return true;
         }
         let exit = job.child.as_mut().and_then(|child| child.try_wait().transpose());
@@ -272,9 +299,14 @@ impl Runner {
         }
     }
 
+    /// Runs a step that is over again, and then the check, whose answer it can
+    /// change.
     pub fn retry(&mut self, i: usize) {
-        if self.jobs[i].state.is_over() {
-            self.jobs[i] = Job::new(self.jobs[i].step.clone(), &self.logs);
+        for j in 0..self.jobs.len() {
+            let job = &self.jobs[j];
+            if job.state.is_over() && (i == j || job.step.is_check) {
+                self.jobs[j] = Job::new(job.step.clone(), &self.logs);
+            }
         }
     }
 
@@ -295,6 +327,17 @@ fn step(tool: &Tool) -> Option<Step> {
         command,
         after: tool.after.clone(),
         can_cancel: tool.can_cancel,
+        is_check: false,
+    })
+}
+
+fn check(config: &Config) -> Option<Step> {
+    Some(Step {
+        name: "health check".into(),
+        command: config.settings.check.clone()?,
+        after: Vec::new(),
+        can_cancel: true,
+        is_check: true,
     })
 }
 
@@ -367,11 +410,24 @@ mod tests {
             Sandbox { dir: tempfile::tempdir().unwrap() }
         }
 
-        /// A runner for a config in which $D is the sandbox's own folder.
-        fn runner(&self, config: &str) -> Runner {
+        fn try_runner(&self, config: &str) -> Result<Runner> {
             let config = config.replace("$D", self.dir.path().to_str().unwrap());
             let saved = Saved::open(self.dir.path().join("state")).unwrap();
-            Runner::new(Arc::new(Config::parse(&config).unwrap()), Arc::new(saved), true).unwrap()
+            Runner::new(Arc::new(Config::parse(&config).unwrap()), Arc::new(saved), true)
+        }
+
+        /// A runner for a config in which $D is the sandbox's own folder. Tried
+        /// until it starts, since a process another test is starting shares the
+        /// last runner's lock until its exec.
+        fn runner(&self, config: &str) -> Runner {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                match self.try_runner(config) {
+                    Ok(runner) => return runner,
+                    Err(error) => assert!(Instant::now() < deadline, "{error}"),
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
         }
 
         fn read(&self, file: &str) -> String {
@@ -434,19 +490,47 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_check_names_what_changed_since_it_last_passed() {
+        let sandbox = Sandbox::new();
+        let list = sandbox.dir.path().join("list");
+        let config = "[settings]\ncheck = '! grep -q broken $D/list'\n\
+                      [tool]\nversions = 'cat $D/list'\nupdate = 'cp $D/next $D/list'";
+        let suspects_after = |next: &str| {
+            fs::write(sandbox.dir.path().join("next"), next).unwrap();
+            let mut runner = sandbox.runner(config);
+            tick_until(&mut runner, Runner::is_done);
+            let check = runner.jobs.pop().unwrap();
+            check
+                .suspects
+                .iter()
+                .map(|c| format!("{} {}", c.name, c.versions()))
+                .collect::<Vec<_>>()
+        };
+        fs::write(&list, "jq 1\nfd 1\n").unwrap();
+        assert_eq!(suspects_after("jq 2\nfd 1\n"), [] as [&str; 0]);
+        assert_eq!(suspects_after("jq 2\nfd 2-broken\n"), ["fd 1 → 2-broken"]);
+        assert_eq!(suspects_after("jq 3\nfd 2-broken\n"), ["fd 1 → 2-broken", "jq 2 → 3"]);
+    }
+
+    #[test]
+    fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
+        let sandbox = Sandbox::new();
+        let mut runner = sandbox.runner(
+            "[settings]\nhide = 'kernel'\n\
+             [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
+        );
+        tick_until(&mut runner, Runner::is_done);
+        assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
+    }
+
+    #[test]
     fn only_one_update_runs_at_a_time() {
         let sandbox = Sandbox::new();
         let config = "[tool]\nupdate = 'true'";
         let first = sandbox.runner(config);
-        let saved = || Arc::new(Saved::open(sandbox.dir.path().join("state")).unwrap());
-        let second = || Runner::new(Arc::new(Config::parse(config).unwrap()), saved(), true);
-        assert_eq!(second().err().unwrap().to_string(), "another update is still running");
+        let second = sandbox.try_runner(config).err().unwrap();
+        assert_eq!(second.to_string(), "another update is still running");
         drop(first);
-        // A process another test is starting shares the lock until its exec.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while second().is_err() {
-            assert!(Instant::now() < deadline, "still locked");
-            thread::sleep(Duration::from_millis(5));
-        }
+        sandbox.runner(config);
     }
 }

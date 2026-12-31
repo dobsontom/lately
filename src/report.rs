@@ -64,22 +64,34 @@ fn from_log(job: &Job, failure_lines: usize, width: usize) -> Vec<Line<'static>>
         let style = log_line(line.clone()).spans[0].style;
         wrap(line, width).into_iter().map(move |part| Line::from(Span::styled(part, style)))
     };
-    let mut log: Vec<String> = job.log.all_lines().filter(|line| !line.trim().is_empty()).collect();
     if job.state != State::Failed {
-        log.retain(|line| notice(line).is_some());
-        return log.iter().flat_map(styled).collect();
+        return job.notices.iter().flat_map(styled).collect();
     }
+    let log: Vec<String> = job.log.all_lines().filter(|line| !line.trim().is_empty()).collect();
     let hidden = log.len().saturating_sub(failure_lines);
-    let earlier = (hidden > 0).then(|| {
+    let mut lines = Vec::new();
+    if hidden > 0 {
         // Only outside the interface, which has the whole log a key away.
         let place = if width == usize::MAX {
             format!(" in {}", job.log.path.display())
         } else {
             String::new()
         };
-        format!("… {hidden} earlier lines{place}").dim().into()
-    });
-    earlier.into_iter().chain(log[hidden..].iter().flat_map(styled)).collect()
+        lines.push(format!("… {hidden} earlier lines{place}").dim().into());
+    }
+    lines.extend(log[hidden..].iter().flat_map(styled));
+    lines.extend(suspect_lines(job));
+    lines
+}
+
+/// What a failed check might be down to.
+pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
+    if job.suspects.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["changed since it last passed:".bold().into()];
+    lines.extend(change_lines(&job.suspects));
+    lines
 }
 
 /// The lines beside a label on the first of them.
@@ -98,9 +110,8 @@ fn beside(label: Vec<Span<'static>>, lines: Vec<Line<'static>>) -> Vec<Line<'sta
 
 /// Whether a finished run left nothing to read.
 pub fn all_quiet(runner: &Runner) -> bool {
-    runner.jobs.iter().all(|job| {
-        job.state == State::Passed && job.changes.is_empty() && from_log(job, 0, 80).is_empty()
-    })
+    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
+    runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
 }
 
 /// The whole run: what needs attention, and then what changed.

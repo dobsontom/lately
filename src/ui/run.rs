@@ -146,7 +146,8 @@ impl RunView {
             let lines = self.nothing_logged(i, news);
             return self.text.draw(frame, right, &title, lines, false);
         }
-        let changes = report::change_lines(&job.changes);
+        let mut changes = report::change_lines(&job.changes);
+        changes.extend(report::suspect_lines(job));
         if log.is_empty() {
             return self.text.draw(frame, right, &title, changes, false);
         }

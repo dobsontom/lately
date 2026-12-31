@@ -1,5 +1,5 @@
-//! config.toml: a table for each tool to follow. Nothing else in the program
-//! knows any tool by name.
+//! config.toml: a table for each tool to follow, and one for settings. Nothing
+//! else in the program knows any tool by name.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,6 +13,21 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 pub struct Config {
     /// In the order the file has them.
     pub tools: Vec<Tool>,
+    pub settings: Settings,
+}
+
+/// The one table that is not a tool.
+const SETTINGS: &str = "settings";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// A command that fails where something installed no longer works, run after
+    /// every update.
+    pub check: Option<String>,
+    /// Warnings with any of these in them are left in the log.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub hide: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,7 +146,11 @@ impl<'de> Deserialize<'de> for Config {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Config, A::Error> {
                 let mut config = Config::default();
                 while let Some(name) = map.next_key::<String>()? {
-                    config.tools.push(Tool { name, ..map.next_value()? });
+                    if name == SETTINGS {
+                        config.settings = map.next_value()?;
+                    } else {
+                        config.tools.push(Tool { name, ..map.next_value()? });
+                    }
                 }
                 Ok(config)
             }
