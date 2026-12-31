@@ -3,9 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use ratatui::style::Color;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, MapAccess, Visitor};
@@ -44,14 +43,14 @@ pub struct Settings {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Tool {
     #[serde(skip)]
     pub name: String,
     /// A command listing what is installed.
     pub versions: Option<String>,
     /// Globs matching git clones, each followed by its commit.
-    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(deserialize_with = "one_or_many")]
     pub clones: Vec<String>,
     /// A shell test that has to pass for the tool to be followed.
     pub when: Option<String>,
@@ -66,13 +65,12 @@ pub struct Tool {
     /// What the update does, in a few words.
     pub about: Option<String>,
     /// The tools whose updates have to be over before this one's starts.
-    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(deserialize_with = "one_or_many")]
     pub after: Vec<String>,
     /// Whether the update is safe to stop half way.
     #[serde(default = "yes")]
     pub can_cancel: bool,
     /// Exceptions for single packages.
-    #[serde(default)]
     pub package: BTreeMap<String, Package>,
     /// Whether this is the `check` from the settings, which runs after the rest.
     #[serde(skip)]
@@ -115,15 +113,9 @@ impl Config {
         self.tools.iter().find(|tool| tool.name == name)
     }
 
-    pub fn load(path: &Path) -> Result<Config> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("could not read {}", path.display()))?;
-        Config::parse(&text).with_context(|| format!("in {}", path.display()))
-    }
-
     pub fn parse(text: &str) -> Result<Config> {
         let mut config: Config = toml::from_str(text)?;
-        for tool in &config.tools {
+        for (i, tool) in config.tools.iter().enumerate() {
             let is_plain = |c: char| c.is_alphanumeric() || "-_.".contains(c);
             if !tool.name.chars().all(is_plain) {
                 bail!("[{}] has to be letters, numbers, dashes, or dots", tool.name);
@@ -131,11 +123,12 @@ impl Config {
             if !tool.is_followed() && tool.update.is_none() {
                 bail!("[{}] needs `versions`, `clones`, or `update`", tool.name);
             }
-            if let Some(unknown) = tool.after.iter().find(|name| config.tool(name).is_none()) {
-                bail!("[{}] runs after `{unknown}`, which is not in the config", tool.name);
+            // Only those above it, so that none can wait for each other.
+            let is_above = |name: &str| config.tools[..i].iter().any(|tool| tool.name == name);
+            if let Some(other) = tool.after.iter().find(|name| !is_above(name)) {
+                bail!("[{}] runs after `{other}`, which has to be above it", tool.name);
             }
         }
-        config.check_order()?;
         if let Some(command) = &config.settings.check {
             config.tools.push(Tool {
                 name: "health check".into(),
@@ -148,20 +141,6 @@ impl Config {
             });
         }
         Ok(config)
-    }
-
-    /// Fails where tools wait for each other, since none would ever start.
-    fn check_order(&self) -> Result<()> {
-        let mut waiting: Vec<&Tool> = self.tools.iter().collect();
-        while !waiting.is_empty() {
-            let names: Vec<&str> = waiting.iter().map(|tool| tool.name.as_str()).collect();
-            let waits = |tool: &&Tool| tool.after.iter().any(|name| names.contains(&name.as_str()));
-            waiting.retain(waits);
-            if waiting.len() == names.len() {
-                bail!("these run after each other: {}", names.join(", "));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -245,11 +224,10 @@ mod tests {
     #[test]
     fn an_update_that_could_never_start_is_refused() {
         let error = |text| Config::parse(text).unwrap_err().to_string();
-        let circle = "[a]\nupdate = 'true'\n[b]\nafter = 'c'\nupdate = 'true'\n\
-                      [c]\nafter = ['a', 'b']\nupdate = 'true'";
-        assert_eq!(error(circle), "these run after each other: b, c");
+        let circle = "[b]\nafter = 'c'\nupdate = 'true'\n[c]\nafter = 'b'\nupdate = 'true'";
+        assert_eq!(error(circle), "[b] runs after `c`, which has to be above it");
         let typo = "[brew]\nupdate = 'true'\n[uv]\nafter = 'brwe'\nupdate = 'true'";
-        assert_eq!(error(typo), "[uv] runs after `brwe`, which is not in the config");
+        assert_eq!(error(typo), "[uv] runs after `brwe`, which has to be above it");
     }
 
     #[test]

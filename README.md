@@ -78,7 +78,7 @@ Commands run with `sh`, from the config's own folder. A tool that isn't installe
 | `changelog`  | the file in that repo with the release notes, if they aren't found without it    |
 | `update`     | a command that updates everything the tool has                                   |
 | `about`      | a few words on what the update does, to show in place of the command             |
-| `after`      | the tools whose updates have to finish before this one's starts                  |
+| `after`      | the tools above this one whose updates have to finish before its own starts      |
 | `can_cancel` | `false` if the update isn't safe to stop half way                                |
 | `when`       | a shell test that has to pass for the tool to be used, such as `test -d ~/.tmux` |
 | `package`    | [exceptions for single packages](#exceptions-for-a-package)                      |

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
@@ -18,8 +17,6 @@ use crate::versions::{self, Versions};
 const AT_ONCE: usize = 4;
 /// How many unread changes are checked for breaking ones before being opened.
 const AHEAD: usize = 20;
-/// How long a finished update waits to hear whether anything it brought breaks.
-pub const NOTES_WAIT: Duration = Duration::from_secs(5);
 
 /// Something being fetched, empty until its thread is done.
 type Pending<T> = Arc<OnceLock<Result<T, String>>>;
@@ -180,10 +177,11 @@ impl News {
     /// Takes in what has arrived, and starts on more.
     pub fn tick(&mut self) {
         self.end_looks(JoinHandle::is_finished);
+        // Those kept from last time need no room.
+        let mut unasked: Vec<usize> = self.ahead().collect();
+        unasked.retain(|&i| !self.has_kept(i));
         let fetching = self.items.iter().filter(|item| item.is_fetching()).count();
-        let room = AT_ONCE.saturating_sub(fetching);
-        let unasked = self.ahead().filter(|&i| self.items[i].notes.is_none());
-        for i in unasked.take(room).collect::<Vec<_>>() {
+        for i in unasked.into_iter().take(AT_ONCE.saturating_sub(fetching)) {
             self.fetch(i);
         }
     }

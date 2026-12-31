@@ -13,20 +13,20 @@ mod text;
 mod ui;
 mod versions;
 
-use std::env;
 use std::io::{IsTerminal, stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs};
 
 use anstream::println;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use config::Config;
 use history::Store;
-use news::{Item, NOTES_WAIT, News};
+use news::{Item, News};
 use runner::Runner;
 
 /// See what changed in the tools you've installed, and whether it matters to you.
@@ -84,6 +84,8 @@ fn run(cli: Cli) -> Result<bool> {
 fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const FAILURE_LINES: usize = 40;
     const TICK: Duration = Duration::from_millis(20);
+    /// How long to wait to hear whether anything it brought breaks.
+    const NOTES_WAIT: Duration = Duration::from_secs(5);
     let before = news.items.len();
     while !runner.is_done() {
         news.tick();
@@ -105,19 +107,15 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
 }
 
 fn load_config(path: &Path) -> Result<Config> {
-    if !path.exists() {
-        bail!(
-            "there is no config at {} yet: {}#configuration has one to start from",
-            path.display(),
-            env!("CARGO_PKG_REPOSITORY")
-        );
-    }
-    let config = Config::load(path)?;
+    let text = fs::read_to_string(path).with_context(|| {
+        let help = concat!(env!("CARGO_PKG_REPOSITORY"), "#configuration");
+        format!("could not read {} ({help} has one to start from)", path.display())
+    })?;
+    let config = Config::parse(&text).with_context(|| format!("in {}", path.display()))?;
     // Its commands run from its own folder, so they can name scripts beside it,
     // and never pick up settings from wherever this was started.
-    let folder = path.canonicalize()?.parent().map(Path::to_path_buf).unwrap_or_default();
-    env::set_current_dir(&folder)
-        .with_context(|| format!("could not enter {}", folder.display()))?;
+    let file = path.canonicalize()?;
+    env::set_current_dir(file.parent().unwrap_or(&file))?;
     Ok(config)
 }
 
@@ -128,7 +126,7 @@ fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
     report::print_warnings(&news);
     let Some(name) = name else {
         for Item { change, .. } in news.items[news.unread()].iter().rev() {
-            println!("{:<14}{:<24}{}", change.tool, change.name, change.summary());
+            println!("{:<13} {:<23} {}", change.tool, change.name, change.summary());
         }
         return Ok(());
     };
