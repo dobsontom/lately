@@ -11,6 +11,8 @@ updates:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
+    # dist writes it, and picks the versions.
+    exclude-paths: [".github/workflows/release.yml"]
     schedule:
       interval: weekly
     commit-message:

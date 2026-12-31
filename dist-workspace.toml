@@ -1,0 +1,19 @@
+[workspace]
+members = ["cargo:."]
+
+# `dist generate` writes .github/workflows/release.yml from this.
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+github-attestations = true
+install-path = "~/.local/bin"
+install-updater = false
+installers = ["homebrew", "shell"]
+publish-jobs = ["homebrew"]
+tap = "dobsontom/homebrew-tap"
+targets = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-musl",
+]
