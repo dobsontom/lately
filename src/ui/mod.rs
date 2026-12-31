@@ -4,7 +4,7 @@ mod changes;
 mod run;
 mod widgets;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -22,6 +22,8 @@ use run::RunView;
 use widgets::{Hint, pane};
 
 const TICK: Duration = Duration::from_millis(80);
+/// Shorter, since each step waits for a tick to see that the last one ended.
+const RUN_TICK: Duration = Duration::from_millis(20);
 const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 /// How much of a failed step's log is left in the terminal.
 const FAILURE_LINES: usize = 12;
@@ -71,7 +73,7 @@ pub struct App {
     is_used: bool,
     help: bool,
     quit: Quit,
-    frame: usize,
+    opened: Instant,
 }
 
 impl App {
@@ -87,7 +89,7 @@ impl App {
             is_used: false,
             help: false,
             quit: Quit::No,
-            frame: 0,
+            opened: Instant::now(),
         }
     }
 
@@ -125,26 +127,25 @@ impl App {
                 return Ok(());
             }
             terminal.draw(|frame| self.draw(frame))?;
-            for key in keys_within(TICK)? {
+            for key in keys_within(if is_over { TICK } else { RUN_TICK })? {
                 self.press(key);
             }
         }
     }
 
     fn tick(&mut self) {
-        self.frame += 1;
         if self.run.as_mut().is_some_and(|run| !run.runner.tick(&self.news.look).is_empty()) {
             self.news.reload();
         }
-        let open = match self.view {
-            View::Changes => self.changes.tick(&self.news),
-            View::Run => None,
-        };
-        self.news.tick(open);
+        if self.view == View::Changes {
+            self.changes.tick(&mut self.news);
+        }
+        self.news.tick();
     }
 
     fn spinner(&self) -> &'static str {
-        SPINNER[self.frame % SPINNER.len()]
+        let turns = self.opened.elapsed().as_millis() / TICK.as_millis();
+        SPINNER[turns as usize % SPINNER.len()]
     }
 
     // === Keys ===

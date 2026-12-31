@@ -1,6 +1,7 @@
 //! The changes, newest first, beside what the selected one brought.
 
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -16,15 +17,15 @@ use crate::notes::is_breaking;
 use crate::text;
 
 const LIST_WIDTH: u16 = 44;
-/// How many frames a selection rests before its notes are fetched, so moving
-/// down the list does not fetch everything on the way.
-const REST: usize = 3;
+/// How long a selection rests before its notes are fetched, so moving down the
+/// list does not fetch everything on the way.
+const REST: Duration = Duration::from_millis(200);
 
 pub struct ChangesView {
     /// The change's place in the news, which holds while newer ones arrive. None
     /// for the newest.
     selected: Option<usize>,
-    rested: usize,
+    selected_at: Instant,
     list: ListState,
     notes: TextPane,
     pub filter: String,
@@ -35,7 +36,7 @@ impl ChangesView {
     pub fn new(filter: String) -> ChangesView {
         ChangesView {
             selected: None,
-            rested: 0,
+            selected_at: Instant::now(),
             list: ListState::default(),
             notes: TextPane::default(),
             filter,
@@ -58,14 +59,16 @@ impl ChangesView {
 
     pub fn select(&mut self, change: usize) {
         self.selected = Some(change);
-        self.rested = 0;
+        self.selected_at = Instant::now();
         self.notes.reset();
     }
 
-    /// The change whose notes are wanted now.
-    pub fn tick(&mut self, news: &News) -> Option<usize> {
-        self.rested += 1;
-        self.selected(&self.shown(news)).filter(|_| self.rested >= REST)
+    pub fn tick(&self, news: &mut News) {
+        if let Some(i) = self.selected(&self.shown(news))
+            && (news.has_kept(i) || self.selected_at.elapsed() >= REST)
+        {
+            news.fetch(i);
+        }
     }
 
     /// An error is for the user to read.

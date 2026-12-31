@@ -8,6 +8,7 @@ mod version;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,7 @@ use version::{Version, is_prerelease, prefix};
 const MAX_LENGTH: usize = 60_000;
 /// Fewer letters than this in a release says no more than where to look.
 const ENOUGH: usize = 80;
+const NEWEST: usize = 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notes {
@@ -36,15 +38,18 @@ impl Notes {
     }
 }
 
-/// The notes kept from last time, or else fetched and kept.
+/// The notes kept from last time.
+pub fn kept(tool: &Tool, change: &Change) -> Option<Notes> {
+    serde_json::from_str(&fs::read_to_string(cache_file(tool, change)).ok()?).ok()
+}
+
+/// The same, or else fetched and kept.
 pub fn cached(tool: &Tool, change: &Change) -> Result<Notes> {
-    let file = cache_file(tool, change);
-    if let Ok(kept) = fs::read_to_string(&file)
-        && let Ok(notes) = serde_json::from_str(&kept)
-    {
+    if let Some(notes) = kept(tool, change) {
         return Ok(notes);
     }
     let notes = fetch(tool, change)?;
+    let file = cache_file(tool, change);
     let folder = file.parent().unwrap_or(&file);
     // Without a cache it is only slower.
     let _ = fs::create_dir_all(folder)
@@ -99,11 +104,19 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<Notes> 
     if old.as_ref().is_some_and(|old| old >= &new) {
         bail!("this is not a newer version, so there is nothing new to read");
     }
-    let tags = repo.tags()?;
+    let changelog = tool.changelog(&change.name);
+    let (tags, newest) = thread::scope(|scope| {
+        let newest = scope.spawn(|| match changelog {
+            Some(_) => Ok(Vec::new()),
+            None => repo.releases(NEWEST),
+        });
+        (repo.tags(), newest.join().expect("no panic"))
+    });
+    let tags = tags?;
     let tags = Tags::between(&tags, &change.name, old.as_ref(), &new)
         .with_context(|| format!("{} has no tag for {installed}", repo.url()))?;
 
-    if let Some(path) = tool.changelog(&change.name) {
+    if let Some(path) = changelog {
         let path = path.replace("{version}", &tags.new[prefix(tags.new).len()..]);
         let text = repo.file(tags.new, &path)?;
         let url = format!("{}/blob/{}/{path}", repo.url(), tags.new);
@@ -112,7 +125,7 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<Notes> 
         return Ok(Notes { text, url });
     }
 
-    let releases = tags.releases(&repo)?;
+    let releases = tags.releases(&repo, newest?)?;
     let section =
         |release: &Release| format!("# {}\n\n{}\n\n", release.tag_name, body(release).trim());
     let mut text: String = releases.iter().filter(|r| letters(body(r)) > 0).map(section).collect();
@@ -210,17 +223,14 @@ impl<'a> Tags<'a> {
         Some(Tags { old: old.and(from.checked_sub(1)).map(|i| own[i].1), new: new_tag, passed })
     }
 
-    fn releases(&self, repo: &Repo) -> Result<Vec<Release>> {
+    fn releases(&self, repo: &Repo, newest: Vec<Release>) -> Result<Vec<Release>> {
         // Ten first, since each lists all its files, and a hundred can be many
         // megabytes.
-        let mut releases = Vec::new();
-        for count in [10, 100] {
-            releases = repo.releases(count)?;
-            let has = |tag: &str| releases.iter().any(|release| release.tag_name == tag);
-            let reaches_old = self.old.is_some_and(has);
-            if releases.len() < count || reaches_old || self.passed.iter().all(|tag| has(tag)) {
-                break;
-            }
+        let mut releases = newest;
+        let has = |tag: &str| releases.iter().any(|release| release.tag_name == tag);
+        let reaches_old = self.old.is_some_and(has);
+        if releases.len() == NEWEST && !reaches_old && !self.passed.iter().all(|tag| has(tag)) {
+            releases = repo.releases(100)?;
         }
         releases.retain(|release| {
             !release.draft

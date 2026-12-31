@@ -376,9 +376,10 @@ impl Log {
         });
         self.offset += read.unwrap_or(0) as u64;
         self.partial.append(&mut new);
-        while let Some(end) = self.partial.iter().position(|&byte| byte == b'\n') {
-            let line: Vec<u8> = self.partial.drain(..=end).collect();
-            self.lines.push(clean_line(&line[..end]));
+        if let Some(end) = self.partial.iter().rposition(|&byte| byte == b'\n') {
+            let rest = self.partial.split_off(end + 1);
+            let whole = std::mem::replace(&mut self.partial, rest);
+            self.lines.extend(whole[..end].split(|&byte| byte == b'\n').map(clean_line));
         }
     }
 

@@ -91,7 +91,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
             println!("{} {} {time}", report::icon(job.state).content, job.step.name);
             news.reload();
         }
-        news.tick(None);
+        news.tick();
         if runner.is_done() {
             let waited = done_at.get_or_insert_with(Instant::now).elapsed();
             if waited > NOTES_WAIT || !news.is_checking() {

@@ -136,13 +136,10 @@ impl News {
         self.ahead().any(|i| matches!(self.items[i].notes(), None | Some(Loading::Waiting)))
     }
 
-    /// Takes in what has arrived and starts on more, the open change's first.
-    pub fn tick(&mut self, open: Option<usize>) {
+    /// Takes in what has arrived, and starts on more.
+    pub fn tick(&mut self) {
         if self.look.tick() {
             self.reload();
-        }
-        if let Some(i) = open {
-            self.fetch(i);
         }
         let is_waiting = |item: &&Item| matches!(item.notes(), Some(Loading::Waiting));
         let room = AT_ONCE.saturating_sub(self.items.iter().filter(is_waiting).count());
@@ -152,8 +149,18 @@ impl News {
         }
     }
 
+    /// Whether a change's notes are here already, or were kept from last time.
+    pub fn has_kept(&mut self, i: usize) -> bool {
+        let Item { change, notes, .. } = &mut self.items[i];
+        if notes.is_none() {
+            let kept = self.config.tool(&change.tool).and_then(|tool| notes::kept(tool, change));
+            *notes = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
+        }
+        notes.is_some()
+    }
+
     /// Asks for a change's notes, unless they have been asked for already.
-    fn fetch(&mut self, i: usize) -> Pending<Notes> {
+    pub fn fetch(&mut self, i: usize) -> Pending<Notes> {
         let Item { change, notes, .. } = &mut self.items[i];
         let (config, change) = (self.config, change.clone());
         Arc::clone(notes.get_or_insert_with(|| start(move || fetch(config, &change))))
