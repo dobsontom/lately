@@ -5,10 +5,12 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.34.0"
 ci = "github"
+create-release = false # release-please drafts it, and dist publishes the draft.
 github-attestations = true
+github-custom-job-permissions = { publish-crate = { contents = "read", id-token = "write" } }
 install-path = "~/.local/bin"
 installers = ["homebrew", "shell"]
-publish-jobs = ["homebrew"]
+publish-jobs = ["homebrew", "./publish-crate"]
 tap = "dobsontom/homebrew-tap"
 targets = [
   "aarch64-apple-darwin",

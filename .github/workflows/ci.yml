@@ -80,3 +80,24 @@ jobs:
 
       - name: Build Lately
         run: cargo build --locked
+
+  release:
+    name: Prepare the release
+    # None, as release-please writes through the App's token.
+    permissions: {}
+    needs: [check, format, minimum-rust]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get a token from the release App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Run release-please
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ steps.app-token.outputs.token }}

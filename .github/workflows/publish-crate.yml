@@ -1,0 +1,32 @@
+name: Publish to crates.io
+
+# release.yml calls this, so crates.io has that file set as the publisher.
+on:
+  workflow_call:
+    inputs:
+      # dist always sends it, and GitHub rejects an input that isn't declared.
+      plan:
+        required: true
+        type: string
+
+jobs:
+  publish:
+    name: Publish the crate
+    # dist-workspace.toml has to grant these too.
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Get a token from crates.io
+        id: crates-io-token
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish with Cargo
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-token.outputs.token }}

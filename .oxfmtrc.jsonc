@@ -1,5 +1,9 @@
 {
-  // dist writes it, and fails a release if it has changed.
-  "ignorePatterns": [".github/workflows/release.yml"],
+  "ignorePatterns": [
+    // dist writes it, and fails a release if it has changed.
+    ".github/workflows/release.yml",
+    // release-please writes it.
+    "CHANGELOG.md",
+  ],
   "proseWrap": "always",
 }
