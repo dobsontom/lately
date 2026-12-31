@@ -3,11 +3,11 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Style, Stylize};
+use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, pane, row};
+use super::widgets::{Hint, SELECTED, SIDE_BY_SIDE, TextPane, pane, row};
 use crate::history::Change;
 use crate::news::News;
 use crate::report;
@@ -181,7 +181,7 @@ impl RunView {
             rows.push(ListItem::new(row(icon, &job.step.name, detail.trim(), width)));
         }
         self.list.select(Some(self.selected));
-        let list = List::new(rows).block(pane("steps")).highlight_style(Style::new().reversed());
+        let list = List::new(rows).block(pane("steps")).highlight_style(SELECTED);
         frame.render_stateful_widget(list, area, &mut self.list);
     }
 
