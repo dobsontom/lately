@@ -4,11 +4,11 @@ Update your tools, and see what changed and whether it matters to you.
 
 Lately runs all your updates at once, whichever package manager they're for:
 
-![An update part-way through, with two steps finished, one waiting, and the log of the one running](assets/update.png)
+![Eight tools updating, with most finished, beside the new versions so far and one marked as a breaking change](assets/update.png)
 
 Then it shows you what changed, with the release notes alongside and breaking changes marked:
 
-![A list of changed tools by date, beside what bat's new release means for the user's config and its release notes](assets/changes.png)
+![A list of changes by date, beside what lazygit's new release means for the user's config and its release notes](assets/changes.png)
 
 ## Features
 
