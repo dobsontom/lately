@@ -1,0 +1,27 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: The tool's table from your config, if it's about one tool
+      render: toml
+  - type: textarea
+    id: output
+    attributes:
+      label: What Lately printed, or the step's log from `~/.local/state/lately/logs`
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: lately 0.1.0 on macOS 26
+    validations:
+      required: true
