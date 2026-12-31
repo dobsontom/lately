@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anstream::adapter::strip_str;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, StyledGrapheme};
 
@@ -74,15 +74,17 @@ pub fn duration(time: Duration) -> String {
     }
 }
 
-/// Its day in words, counted back from today within the last week.
-pub fn day(time: Timestamp) -> String {
+/// How long ago in words, or else its date.
+pub fn age(time: Timestamp) -> String {
+    const RECENT: SignedDuration = SignedDuration::from_mins(15);
     let day = time.to_zoned_datetime(TimeZone::system()).date();
-    let today = ZonedDateTime::now().date();
-    match (today - day).get_days() {
+    let now = ZonedDateTime::now();
+    match (now.date() - day).get_days() {
+        _ if now.timestamp().duration_since(time) < RECENT => "recent".into(),
         0 => "today".into(),
         1 => "yesterday".into(),
         days @ 2..7 => format!("{days} days ago"),
-        _ if day.year() == today.year() => day.strftime("%a %-d %b").to_string(),
+        _ if day.year() == now.year() => day.strftime("%a %-d %b").to_string(),
         _ => day.strftime("%-d %b %Y").to_string(),
     }
 }

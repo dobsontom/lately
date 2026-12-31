@@ -3,7 +3,6 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -21,8 +20,6 @@ const LIST_WIDTH: u16 = 44;
 /// How long a selection rests before its notes are fetched, so moving down the
 /// list does not fetch everything on the way.
 const REST: Duration = Duration::from_millis(200);
-
-const RECENT: SignedDuration = SignedDuration::from_mins(15);
 
 #[derive(Default)]
 pub struct ChangesView {
@@ -199,16 +196,11 @@ impl ChangesView {
         let selected = self.selected(news);
         let width = usize::from(area.width).saturating_sub(4);
         let mut rows = Vec::new();
-        let now = Timestamp::now();
         let mut section = String::new();
         for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
-            let its_section = if now.duration_since(change.time) < RECENT {
-                "recent".to_string()
-            } else {
-                text::day(change.time)
-            };
+            let its_section = text::age(change.time);
             if its_section != section {
                 if !rows.is_empty() {
                     rows.push(Line::default());
