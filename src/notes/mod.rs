@@ -99,9 +99,20 @@ fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<(String, Strin
     let url = match (Repo::mentioned_in(&remote, &change.name), &change.old) {
         (Some(repo), Some(old)) => repo.compare_url(old, new),
         (Some(repo), None) => repo.url(),
-        (None, _) => remote.trim().to_string(),
+        (None, _) => web_address(remote.trim()),
     };
     Ok((text, url))
+}
+
+/// Where a browser finds a remote, without any user or token in its address.
+fn web_address(remote: &str) -> String {
+    match remote.split_once('@') {
+        Some((user, rest)) if user.contains("://") => format!("https://{rest}"),
+        Some((user, rest)) if !user.contains('/') => {
+            format!("https://{}", rest.replacen(':', "/", 1))
+        }
+        _ => remote.to_string(),
+    }
 }
 
 fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String, String)> {
@@ -279,6 +290,15 @@ mod tests {
         let tmux = ["3.7c", "3.8", "3.8a", "3.8b", "3.9-rc"];
         assert_eq!(passed(&tmux, "tmux", "3.8", "3.8b").1, ["3.8a", "3.8b"]);
         assert_eq!(passed(&atuin, "atuin", "18.30.0", "18.31.0").0.unwrap(), "v18.30.0");
+    }
+
+    #[test]
+    fn a_remote_becomes_an_address_for_a_browser() {
+        assert_eq!(web_address("git@a.org:owner/repo.git"), "https://a.org/owner/repo.git");
+        assert_eq!(web_address("ssh://git@a.org/owner/repo"), "https://a.org/owner/repo");
+        assert_eq!(web_address("https://me:secret@a.org/repo"), "https://a.org/repo");
+        assert_eq!(web_address("https://a.org/repo"), "https://a.org/repo");
+        assert_eq!(web_address("/home/me/a@b/repo"), "/home/me/a@b/repo");
     }
 
     #[test]
