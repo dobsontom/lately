@@ -37,8 +37,10 @@ pub fn answer(command: &mut Command, input: &str) -> Result<String> {
         child.wait_with_output()
     })?;
     let printed = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() {
-        let complaint = String::from_utf8_lossy(&output.stderr);
+    let complaint = String::from_utf8_lossy(&output.stderr);
+    // A pipe hides the failure of all but its last command, but not a complaint.
+    let only_complains = printed.trim().is_empty() && !complaint.trim().is_empty();
+    if !output.status.success() || only_complains {
         match [complaint.trim(), printed.trim()].into_iter().find(|text| !text.is_empty()) {
             Some(complaint) => bail!("{complaint}"),
             None => bail!("{program}: {}", output.status),
@@ -64,13 +66,9 @@ pub fn fill(template: &str, name: &str) -> Result<String> {
 /// Whether the program a command line starts with is installed. A line that
 /// starts with anything but a plain name is given the benefit of the doubt.
 pub fn is_installed(command: &str) -> bool {
-    let Some(program) = command.split_whitespace().next() else {
-        return false;
-    };
-    if program.contains(['=', '$', '(', '\'', '"', '`', ';', '|', '&', '{']) {
-        return true;
-    }
-    passes(&format!("command -v -- {program}"))
+    let program = command.split_whitespace().next().unwrap_or_default();
+    program.contains(['=', '$', '(', '\'', '"', '`', ';', '|', '&', '{'])
+        || passes(&format!("command -v -- {program}"))
 }
 
 pub fn passes(test: &str) -> bool {

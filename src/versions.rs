@@ -21,8 +21,7 @@ pub fn read(tool: &Tool) -> Result<Versions> {
     if let Some(command) = &tool.versions {
         versions = parse(&tool.name, &shell::capture(&mut shell::shell(command))?);
     }
-    for clone in clones(tool)? {
-        let name = clone.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    for (name, clone) in clones(tool)? {
         let head = shell::git(&clone, &["rev-parse", "HEAD"])
             .with_context(|| format!("in {}", clone.display()))?;
         versions.insert(name, head.trim().to_string());
@@ -44,15 +43,16 @@ pub fn count_commits(
 
 /// The clone a package runs from, if it does.
 pub fn clone(tool: &Tool, name: &str) -> Option<PathBuf> {
-    clones(tool).ok()?.into_iter().find(|dir| dir.file_name().is_some_and(|dir| dir == name))
+    clones(tool).ok()?.remove(name)
 }
 
-fn clones(tool: &Tool) -> Result<Vec<PathBuf>> {
-    let mut clones = Vec::new();
+fn clones(tool: &Tool) -> Result<BTreeMap<String, PathBuf>> {
+    let mut clones = BTreeMap::new();
     for pattern in &tool.clones {
         let matches = glob::glob(&paths::expand(pattern))
             .with_context(|| format!("the glob `{pattern}` in [{}]", tool.name))?;
-        clones.extend(matches.flatten().filter(|dir| dir.join(".git").exists()));
+        let matches = matches.flatten().filter(|dir| dir.join(".git").exists());
+        clones.extend(matches.filter_map(|dir| Some((dir.file_name()?.to_str()?.into(), dir))));
     }
     Ok(clones)
 }
@@ -90,7 +90,7 @@ fn is_version(word: &str) -> bool {
     !major.is_empty() && major.chars().all(|c| c.is_ascii_digit())
 }
 
-fn is_commit(version: &str) -> bool {
+pub fn is_commit(version: &str) -> bool {
     version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -131,5 +131,16 @@ mod tests {
         assert_eq!(parsed("2.1.358 (Claude Code)\n"), pairs(&[("tool", "2.1.358")]));
         assert_eq!(parsed("v26.15.1\n"), pairs(&[("tool", "v26.15.1")]));
         assert_eq!(parsed("tmux 3.8b\n"), pairs(&[("tmux", "3.8b")]));
+    }
+
+    #[test]
+    fn a_listing_that_fails_inside_a_pipe_is_not_an_empty_one() {
+        let look = |command: &str| {
+            let versions = Some(command.to_string());
+            read(&Tool { versions, ..Tool::default() })
+        };
+        let error = look("{ echo no network >&2; false; } | cat").unwrap_err();
+        assert_eq!(error.to_string(), "no network");
+        assert_eq!(look("true | cat").unwrap(), Versions::new());
     }
 }

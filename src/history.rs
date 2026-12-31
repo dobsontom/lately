@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +22,7 @@ pub struct Change {
     /// None for something removed.
     pub new: Option<String>,
     /// How many commits a git clone moved by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub commits: Option<usize>,
 }
 
@@ -47,8 +47,7 @@ impl Change {
 }
 
 fn short(version: &str) -> &str {
-    let is_commit = version.len() >= 40 && version.chars().all(|c| c.is_ascii_hexdigit());
-    if is_commit { &version[..7] } else { version }
+    if version.len() >= 40 && versions::is_commit(version) { &version[..7] } else { version }
 }
 
 /// The files kept between runs.
@@ -75,11 +74,6 @@ impl Store {
         let before = installed.insert(tool.name.clone(), now.clone());
         if before.as_ref() == Some(now) {
             return Ok(());
-        }
-        // A pipe hides the failure of all but its last command, so a listing that
-        // empties at once is taken for a broken one, not for everything going.
-        if let Some(before) = before.as_ref().filter(|_| now.is_empty()) {
-            bail!("nothing is listed, where {} were before", before.len());
         }
         let changes = before.map(|before| differences(tool, &before, now)).unwrap_or_default();
         self.append(&changes)?;
@@ -128,13 +122,9 @@ impl Store {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
-    /// Changes made since the check after an update last passed.
-    pub fn since_check(&self) -> Vec<Change> {
-        let passed = fs::read_to_string(self.dir.join("checked")).unwrap_or_default();
-        let Ok(passed) = passed.trim().parse::<Timestamp>() else {
-            return Vec::new();
-        };
-        self.history().into_iter().filter(|change| change.time > passed).collect()
+    /// When the check after an update last passed.
+    pub fn checked(&self) -> Option<Timestamp> {
+        fs::read_to_string(self.dir.join("checked")).ok()?.trim().parse().ok()
     }
 
     pub fn mark_checked(&self) -> Result<()> {
@@ -219,16 +209,5 @@ mod tests {
         assert_eq!(store.history(), []);
         store.record(&tool("uv"), &versions(&[("ruff", "0.15.0")])).unwrap();
         assert_eq!(store.history().len(), 1);
-    }
-
-    #[test]
-    fn a_listing_that_empties_at_once_removes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().into()).unwrap();
-        let look = |pairs| store.record(&tool("brew"), &versions(pairs));
-        look(&[("jq", "1.8.1")]).unwrap();
-        assert!(look(&[]).is_err());
-        look(&[("jq", "1.8.2")]).unwrap();
-        assert_eq!(store.history()[0].versions(), "1.8.1 → 1.8.2");
     }
 }

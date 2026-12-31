@@ -230,8 +230,10 @@ impl Runner {
                     if let Err(error) = self.store.mark_checked() {
                         job.notices.push(format!("warning: {error:#}"));
                     }
-                } else {
-                    job.suspects = self.store.since_check();
+                } else if let Some(checked) = self.store.checked() {
+                    let changes = news.items.iter().map(|item| &item.change);
+                    let is_since = |change: &&Change| change.time > checked;
+                    job.suspects = changes.filter(is_since).cloned().collect();
                 }
             }
             return true;
@@ -412,13 +414,13 @@ mod tests {
     fn a_step_starts_once_what_it_waits_for_is_over_even_if_that_failed() {
         let sandbox = Sandbox::new();
         let mut runner = sandbox.runner(
-            "[last]\nafter = 'first'\nupdate = 'echo last >>$D/order'\n\
-             [first]\nupdate = 'sleep 0.2; echo first >>$D/order; exit 1'",
+            "[first]\nupdate = 'sleep 0.2; echo first >>$D/order; exit 1'\n\
+             [last]\nafter = 'first'\nupdate = 'echo last >>$D/order'",
         );
         tick_until(&mut runner, Runner::is_done);
         assert_eq!(sandbox.read("order"), "first\nlast");
-        assert_eq!(runner.jobs[1].state, State::Failed);
-        assert_eq!(runner.jobs[0].state, State::Passed);
+        assert_eq!(runner.jobs[0].state, State::Failed);
+        assert_eq!(runner.jobs[1].state, State::Passed);
     }
 
     #[test]

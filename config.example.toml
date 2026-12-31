@@ -19,7 +19,7 @@ source = "https://registry.npmjs.org/{name}/latest"
 update = "npm update --global"
 
 [uv]
-versions = "uv tool list"
+versions = "uv tool list 2>/dev/null"
 source = "https://pypi.org/pypi/{name}/json"
 update = "uv tool upgrade --all"
 
