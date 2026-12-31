@@ -36,7 +36,8 @@ const RUN_HELP: &[Hint] = &[
     ("R", "run again whatever failed or was cancelled"),
 ];
 const HELP: &[Hint] = &[
-    ("j k", "select"),
+    ("j k", "select, or scroll the text once inside it"),
+    ("l h", "move into the text beside the list, and back"),
     ("^d ^u", "scroll by half a page"),
     ("g G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),

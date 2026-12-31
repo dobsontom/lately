@@ -40,6 +40,7 @@ pub struct TextPane {
     at: u16,
     max: u16,
     height: u16,
+    is_focused: bool,
 }
 
 impl TextPane {
@@ -47,8 +48,16 @@ impl TextPane {
         self.scroll = None;
     }
 
-    pub fn can_scroll(&self) -> bool {
-        self.max > 0
+    pub fn hints(&self) -> Vec<Hint> {
+        let mut hints = if self.is_focused {
+            vec![("j/k", "scroll"), ("h", "back to the list")]
+        } else {
+            vec![("j/k", "select"), ("l", "into the text")]
+        };
+        if self.max > 0 {
+            hints.insert(0, ("^d/^u", "scroll"));
+        }
+        hints
     }
 
     /// Whether the key was one for scrolling.
@@ -59,11 +68,22 @@ impl TextPane {
             KeyCode::Char('u') if ctrl => self.at.saturating_sub(self.height / 2),
             KeyCode::PageDown => self.at.saturating_add(self.height),
             KeyCode::PageUp => self.at.saturating_sub(self.height),
+            KeyCode::Down | KeyCode::Char('j') if self.is_focused => self.at.saturating_add(1),
+            KeyCode::Up | KeyCode::Char('k') if self.is_focused => self.at.saturating_sub(1),
+            KeyCode::Right | KeyCode::Char('l') => {
+                self.is_focused = true;
+                return true;
+            }
+            KeyCode::Left | KeyCode::Char('h') => {
+                self.is_focused = false;
+                return true;
+            }
             KeyCode::Char('g') | KeyCode::Home => 0,
             KeyCode::Char('G') | KeyCode::End => u16::MAX,
             _ => return false,
         };
         self.scroll = Some(to);
+        self.at = to.min(self.max);
         true
     }
 
@@ -75,7 +95,10 @@ impl TextPane {
         lines: Vec<Line>,
         from_end: bool,
     ) {
-        let block = pane(title);
+        let mut block = pane(title);
+        if self.is_focused {
+            block = block.border_style(Style::new().cyan());
+        }
         let inner = block.inner(area);
         let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         let height = u16::try_from(text.line_count(inner.width)).unwrap_or(u16::MAX);
@@ -117,4 +140,32 @@ pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<
     let room = width.saturating_sub(1 + name.chars().count());
     let detail = format!("{detail:>room$.0$}", room.saturating_sub(1));
     Line::from(vec![icon, name.into(), detail.dim()])
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+
+    #[test]
+    fn j_and_k_scroll_the_text_only_from_inside_it() {
+        let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
+        let mut pane = TextPane::default();
+        let mut press = |key: char| {
+            let is_taken = pane.press(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+            let lines = (1..=9).map(|n| format!("line {n}").into()).collect();
+            terminal.draw(|frame| pane.draw(frame, frame.area(), "text", lines, false)).unwrap();
+            let screen = terminal.backend().to_string();
+            (is_taken, screen.split_once("line ").unwrap().1[..1].to_string())
+        };
+        assert_eq!(press('j'), (false, "1".into()));
+        press('l');
+        assert_eq!(press('j'), (true, "2".into()));
+        assert_eq!(press('G'), (true, "7".into()));
+        assert_eq!(press('k'), (true, "6".into()));
+        press('h');
+        assert_eq!(press('k'), (false, "6".into()));
+    }
 }

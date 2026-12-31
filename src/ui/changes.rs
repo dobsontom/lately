@@ -158,10 +158,8 @@ impl ChangesView {
         if !self.filter.is_empty() {
             hints.push(("esc", "show all"));
         }
-        if self.notes.can_scroll() {
-            hints.push(("^d/^u", "scroll"));
-        }
-        hints.extend([("j/k", "select"), ("/", "filter")]);
+        hints.extend(self.notes.hints());
+        hints.push(("/", "filter"));
         hints
     }
 

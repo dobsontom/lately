@@ -108,10 +108,7 @@ impl RunView {
         if self.change_to_open(news).is_some() {
             hints.push(("enter", "release notes"));
         }
-        if self.text.can_scroll() {
-            hints.push(("^d/^u", "scroll"));
-        }
-        hints.push(("j/k", "select"));
+        hints.extend(self.text.hints());
         hints
     }
 
