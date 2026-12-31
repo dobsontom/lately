@@ -26,8 +26,10 @@ pub struct ChangesView {
     /// The change's place in the news, which holds while newer ones arrive. None
     /// for the newest.
     pub selected: Option<usize>,
-    /// The change last shown, and since when.
-    open: Option<(usize, Instant)>,
+    /// The change last shown.
+    open: Option<usize>,
+    /// When a key last changed the selection.
+    moved: Option<Instant>,
     list: ListState,
     notes: TextPane,
     pub filter: String,
@@ -54,12 +56,12 @@ impl ChangesView {
 
     pub fn tick(&mut self, news: &mut News) {
         let selected = self.selected(news);
-        if self.open.map(|(i, _)| i) != selected {
-            self.open = selected.map(|i| (i, Instant::now()));
+        if self.open != selected {
+            self.open = selected;
             self.notes.reset();
         }
-        if let Some((i, since)) = self.open
-            && (news.has_kept(i) || since.elapsed() >= REST)
+        if let Some(i) = selected
+            && (news.has_kept(i) || self.moved.is_none_or(|moved| moved.elapsed() >= REST))
         {
             news.fetch(i);
         }
@@ -82,6 +84,7 @@ impl ChangesView {
 
     /// Returns whether there is more to type.
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
+        self.moved = Some(Instant::now());
         match key.code {
             KeyCode::Enter => return false,
             KeyCode::Esc => {
@@ -100,6 +103,7 @@ impl ChangesView {
     }
 
     fn select_by(&mut self, by: isize, news: &News) {
+        self.moved = Some(Instant::now());
         let (shown, selected) = (self.shown(news), self.selected(news));
         let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
         self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
