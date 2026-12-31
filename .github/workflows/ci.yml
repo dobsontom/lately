@@ -18,42 +18,47 @@ env:
 jobs:
   check:
     name: Check on ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+      fail-fast: false
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
 
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
 
       - name: Cache the build
         uses: Swatinem/rust-cache@v2
 
-      - name: Format
-        run: cargo fmt --check
-
-      - name: Lint
+      - name: Lint with Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Test
+      - name: Run the tests
         run: cargo test --locked
 
   format:
-    name: Check the format of everything but Rust
+    name: Check the formatting
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Format
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+
+      - name: Check the Rust with rustfmt
+        run: cargo fmt --check
+
+      - name: Check everything else with oxfmt
         run: npx --yes oxfmt --check
 
   minimum-rust:
@@ -64,7 +69,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Install the version Cargo.toml names
+      - name: Install the oldest supported Rust
         run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$version" --profile minimal
@@ -73,5 +78,5 @@ jobs:
       - name: Cache the build
         uses: Swatinem/rust-cache@v2
 
-      - name: Build
+      - name: Build Lately
         run: cargo build --locked
