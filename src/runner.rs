@@ -45,8 +45,8 @@ pub struct Job {
     pub notices: Vec<String>,
     /// For a check that failed: what changed since it last passed.
     pub suspects: Vec<Change>,
-    /// How many changes there were before it first started.
-    since: Option<usize>,
+    /// How many changes there were before it last started.
+    since: usize,
     /// The places in the news of what it changed, over every time it ran.
     pub changes: Vec<usize>,
     started: Instant,
@@ -65,7 +65,7 @@ impl Job {
             log: Log::new(log),
             notices: Vec::new(),
             suspects: Vec::new(),
-            since: None,
+            since: 0,
             changes: Vec::new(),
             looks_at: vec![tool],
             started: Instant::now(),
@@ -201,7 +201,7 @@ impl Runner {
 
     fn start(&mut self, i: usize, changes_before: usize) {
         let job = &mut self.jobs[i];
-        job.since.get_or_insert(changes_before);
+        job.since = changes_before;
         job.started = Instant::now();
         match spawn(job.command, &job.log.path, self.is_detached) {
             Ok(child) => {
@@ -255,7 +255,7 @@ impl Runner {
         if job.tool.is_check && job.cancelled.is_none() && is_outdated {
             return self.reset(i);
         }
-        let new = job.since.unwrap_or(news.items.len())..news.items.len();
+        let new = job.since..news.items.len();
         for tool in &job.looks_at {
             let is_its = |i: &usize| news.items[*i].change.tool == tool.name && !known.contains(i);
             job.changes.extend(new.clone().filter(is_its));
@@ -301,7 +301,6 @@ impl Runner {
         let job = &mut self.jobs[i];
         *job = Job {
             state: State::Waiting,
-            since: job.since,
             changes: mem::take(&mut job.changes),
             looks_at: mem::take(&mut job.looks_at),
             ..Job::new(job.tool, job.command, job.log.path.clone())
