@@ -208,7 +208,7 @@ pub fn print_lines(lines: &[Line]) {
     }
 }
 
-pub fn to_ansi(line: &Line, colour: bool) -> String {
+fn to_ansi(line: &Line, colour: bool) -> String {
     let mut out = String::new();
     for span in &line.spans {
         let codes = if colour { codes(span.style) } else { String::new() };

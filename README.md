@@ -111,7 +111,6 @@ The `[settings]` table is for everything that isn't about one tool:
 | Option            | Set it to                                                                     |
 | ----------------- | ----------------------------------------------------------------------------- |
 | `width`, `height` | the most columns and rows to take up (160 and 50 by default)                  |
-| `compact`         | `true` to keep an update to one line until you press a key                    |
 | `check`           | a command to run after every update, which fails if something no longer works |
 | `hide`            | text, or a list of it, that marks a warning as one not to show again          |
 | `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`  |

@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use super::widgets::{Hint, SELECTED, SIDE_BY_SIDE, TextPane, pane, row};
@@ -90,6 +90,24 @@ impl RunView {
         let changes: Vec<usize> = changes.filter_map(|change| news.position(change)).collect();
         let breaking = changes.iter().find(|&&i| news.is_breaking(i));
         breaking.or(changes.first()).copied()
+    }
+
+    pub fn progress(&self, spinner: &'static str) -> Vec<Span<'static>> {
+        let in_state = |state| self.runner.jobs.iter().filter(move |job| job.state == state);
+        let over = self.runner.jobs.iter().filter(|job| job.state.is_over()).count();
+        let failed = in_state(State::Failed).count();
+        let mut spans = vec![
+            spinner.cyan(),
+            format!(" {over}/{} · {}", self.runner.jobs.len(), duration(self.runner.elapsed()))
+                .into(),
+        ];
+        if failed > 0 {
+            spans.push(format!(" · {failed} failed").red());
+        }
+        let running: Vec<&str> =
+            in_state(State::Running).map(|job| job.step.name.as_str()).collect();
+        spans.push(format!("   {}", running.join(" · ")).dim());
+        spans
     }
 
     pub fn hints(&self, news: &News) -> Vec<Hint> {

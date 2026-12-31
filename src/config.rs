@@ -25,8 +25,6 @@ pub struct Settings {
     /// The most columns and rows the interface takes up.
     pub width: u16,
     pub height: u16,
-    /// Whether an update stays on one line until a key is pressed.
-    pub compact: bool,
     /// A command that fails where something installed no longer works, run after
     /// every update.
     pub check: Option<String>,
@@ -45,7 +43,6 @@ impl Default for Settings {
         Settings {
             width: 160,
             height: 50,
-            compact: false,
             check: None,
             hide: Vec::new(),
             explain: None,

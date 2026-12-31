@@ -1,12 +1,11 @@
 //! The interface.
 
 mod changes;
-mod live;
 mod run;
 mod widgets;
 
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -17,11 +16,10 @@ use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::look::Look;
-use crate::news::{NOTES_WAIT, News};
+use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
-use live::LiveLine;
 use run::{Pressed, RunView};
 use widgets::{Hint, pane};
 
@@ -108,14 +106,11 @@ impl App {
         Ok(app.look.warnings)
     }
 
-    /// Follows an update to its end, on one line if compact. Returns whether
-    /// everything passed.
+    /// Follows an update to its end. Returns whether everything passed.
     pub fn update(news: News, runner: Runner) -> Result<bool> {
         let mut app = App::new(news, String::new(), View::Run);
         app.run = Some(RunView::new(runner));
-        if !app.news.settings().compact || app.follow()? {
-            app.open()?;
-        }
+        app.open()?;
         let Some(RunView { runner, .. }) = &app.run else {
             return Ok(true);
         };
@@ -127,41 +122,6 @@ impl App {
         last.spans.extend(report::next_step(runner));
         report::print_lines(&[last]);
         Ok(runner.passed())
-    }
-
-    /// Shows the update as one line until it is over. Returns whether a key asked
-    /// for the whole interface first.
-    fn follow(&mut self) -> Result<bool> {
-        let mut live = LiveLine::start()?;
-        let mut done_at = None;
-        loop {
-            self.tick();
-            let Some(RunView { runner, .. }) = &self.run else {
-                return Ok(false);
-            };
-            if runner.is_done() {
-                let waited = done_at.get_or_insert_with(Instant::now).elapsed();
-                let is_awaiting = waited < NOTES_WAIT && self.news.is_awaiting(runner.changes());
-                if !is_awaiting || self.quit == Quit::Stopping {
-                    return Ok(false);
-                }
-            }
-            let is_stopping = self.quit == Quit::Stopping;
-            live.draw(live::progress(runner, self.spinner(), is_stopping))?;
-            for key in keys_within(TICK)? {
-                if !is_ctrl_c(key) {
-                    self.is_used = true;
-                    return Ok(true);
-                }
-                if self.quit == Quit::Stopping {
-                    return Ok(false);
-                }
-                self.quit = Quit::Stopping;
-                if let Some(run) = &mut self.run {
-                    run.runner.cancel_all();
-                }
-            }
-        }
     }
 
     fn open(&mut self) -> Result<()> {
@@ -312,7 +272,7 @@ impl App {
         let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
         let doing = match &self.run {
             Some(run) if !run.runner.is_done() => {
-                spans.extend(live::progress(&run.runner, spinner, false).spans.into_iter().take(3));
+                spans.extend(run.progress(spinner));
                 return Line::from(spans);
             }
             _ if self.looking.is_some() => Some("looking at what is installed"),
