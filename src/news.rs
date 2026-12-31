@@ -66,7 +66,7 @@ impl Item {
 
 pub struct News {
     pub config: &'static Config,
-    store: &'static Store,
+    pub store: &'static Store,
     looking: Vec<(&'static str, JoinHandle<Result<()>>)>,
     /// Why the last look at a tool failed, by its name.
     pub failures: BTreeMap<&'static str, String>,

@@ -136,40 +136,26 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
     let count = |state| runner.jobs.iter().filter(|job| job.state == state).count();
     let (failed, cancelled) = (count(State::Failed), count(State::Cancelled));
     let running = count(State::Running);
-    let all = || runner.jobs.iter().flat_map(|job| job.changes(news));
-    let changed = match all().count() {
-        0 => None,
-        n if all().all(|i| news.items[i].can_break()) => Some(format!("{n} updated")),
-        n => Some(format!("{n} changed")),
-    };
+    let changes = || runner.jobs.iter().flat_map(|job| job.changes(news));
+    let is_all_updates = changes().all(|i| news.items[i].can_break());
     let counts = [
-        (failed > 0).then(|| format!("{failed} failed")),
-        (cancelled > 0).then(|| format!("{cancelled} cancelled")),
-        (running > 0).then(|| format!("{running} still running")),
-        changed.clone(),
+        (failed, "failed"),
+        (cancelled, "cancelled"),
+        (running, "still running"),
+        (changes().count(), if is_all_updates { "updated" } else { "changed" }),
     ];
-    let counts = counts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let counts = counts.iter().filter(|(count, _)| *count > 0);
+    let counts = counts.map(|(count, what)| format!("{count} {what}")).collect::<Vec<_>>();
+    let counts = counts.join(", ");
     let verdict = match () {
         () if failed > 0 => format!("✗ {counts}").red(),
         () if cancelled + running > 0 => format!("⊘ {counts}").yellow(),
-        () if changed.is_some() => format!("✓ {counts}").green(),
+        () if !counts.is_empty() => format!("✓ {counts}").green(),
         () if all_quiet(runner, news) => "✓ everything up to date".green(),
         () => "✓ done".green(),
     };
     let time = format!(" · {}", duration(runner.elapsed));
     Line::from(vec![verdict.bold(), time.dim()])
-}
-
-/// What to do next, for under the verdict once the prompt is back.
-fn next_step(runner: &Runner, news: &News) -> Option<Span<'static>> {
-    let name = env!("CARGO_PKG_NAME");
-    if runner.jobs.iter().any(|job| job.state == State::Failed) {
-        Some(" · run it again to retry".dim())
-    } else if runner.jobs.iter().any(|job| job.changes(news).next().is_some()) {
-        Some(format!(" · {name} for details").dim())
-    } else {
-        None
-    }
 }
 
 pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
@@ -178,8 +164,15 @@ pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
         let log = job.log.path.display();
         lines.push(format!("{} is still running: {log}", job.tool.name).into());
     }
+    let next = if runner.jobs.iter().any(|job| job.state == State::Failed) {
+        " · run it again to retry"
+    } else if runner.jobs.iter().any(|job| job.changes(news).next().is_some()) {
+        concat!(" · ", env!("CARGO_PKG_NAME"), " for details")
+    } else {
+        ""
+    };
     let mut last = verdict(runner, news);
-    last.spans.extend(next_step(runner, news));
+    last.push_span(next.dim());
     lines.push(last);
     for line in lines {
         let styled = line.iter().map(|span| span.style.into_crossterm().apply(&span.content));

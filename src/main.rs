@@ -87,9 +87,11 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     /// How long to wait to hear whether anything it brought breaks.
     const NOTES_WAIT: Duration = Duration::from_secs(5);
     let before = news.items.len();
-    while !runner.is_done() {
+    let mut left: Vec<usize> = (0..runner.jobs.len()).collect();
+    while !left.is_empty() {
         news.tick();
-        for i in runner.tick(&mut news) {
+        runner.tick(&mut news);
+        for i in left.extract_if(.., |&mut i| runner.jobs[i].state.is_over()) {
             let job = &runner.jobs[i];
             let time = text::duration(job.elapsed);
             println!("{} {} {time}", report::icon(job.state).content, job.tool.name);

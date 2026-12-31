@@ -53,10 +53,10 @@ pub struct Job {
 }
 
 impl Job {
-    fn new(tool: &'static Tool, command: &'static str, store: &Store) -> Job {
+    fn new(tool: &'static Tool, command: &'static str, log: PathBuf) -> Job {
         Job {
             state: State::Waiting,
-            log: Log::new(store.path("logs").join(format!("{}.log", tool.name))),
+            log: Log::new(log),
             notices: Vec::new(),
             suspects: Vec::new(),
             since: None,
@@ -80,8 +80,6 @@ impl Job {
 
 pub struct Runner {
     pub jobs: Vec<Job>,
-    config: &'static Config,
-    store: &'static Store,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
     is_detached: bool,
@@ -100,11 +98,7 @@ const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
 ];
 
 impl Runner {
-    pub fn new(
-        config: &'static Config,
-        store: &'static Store,
-        is_detached: bool,
-    ) -> Result<Runner> {
+    pub fn new(config: &'static Config, store: &Store, is_detached: bool) -> Result<Runner> {
         let lock = File::create(store.path("update.lock"))?;
         match lock.try_lock() {
             Err(TryLockError::WouldBlock) => bail!("another update is still running"),
@@ -116,7 +110,7 @@ impl Runner {
         let job = |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
-            can_run.then(|| Job::new(tool, command, store))
+            can_run.then(|| Job::new(tool, command, logs.join(format!("{}.log", tool.name))))
         };
         let jobs: Vec<Job> = thread::scope(|scope| {
             let looks: Vec<_> = config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
@@ -127,8 +121,6 @@ impl Runner {
         }
         Ok(Runner {
             jobs,
-            config,
-            store,
             is_detached,
             elapsed: Duration::ZERO,
             last_tick: Instant::now(),
@@ -136,25 +128,24 @@ impl Runner {
         })
     }
 
-    /// Starts and ends steps. Returns those that just ended. One whose tool is
-    /// still being looked at waits, so what someone else changed since the last
-    /// look is not put down to it.
-    pub fn tick(&mut self, news: &mut News) -> Vec<usize> {
+    /// Starts and ends steps. One whose tool is still being looked at waits, so
+    /// what someone else changed since the last look is not put down to it.
+    pub fn tick(&mut self, news: &mut News) {
         if !self.is_done() {
             self.elapsed += self.last_tick.elapsed();
         }
         self.last_tick = Instant::now();
-        let ended = (0..self.jobs.len()).filter(|&i| self.poll(i, news)).collect();
         for i in 0..self.jobs.len() {
             let job = &self.jobs[i];
-            if job.state == State::Waiting
-                && !news.is_looking_at(&job.tool.name)
-                && self.waits_for(i).is_empty()
-            {
-                self.start(i, news.items.len());
+            let is_looking = news.is_looking_at(&job.tool.name);
+            match job.state {
+                State::Running => self.poll(i, news),
+                State::Waiting if !is_looking && self.waits_for(i).is_empty() => {
+                    self.start(i, news.items.len());
+                }
+                _ => {}
             }
         }
-        ended
     }
 
     pub fn is_done(&self) -> bool {
@@ -188,11 +179,8 @@ impl Runner {
         }
     }
 
-    fn poll(&mut self, i: usize, news: &mut News) -> bool {
+    fn poll(&mut self, i: usize, news: &mut News) {
         let job = &mut self.jobs[i];
-        if job.state != State::Running {
-            return false;
-        }
         job.elapsed = job.started.elapsed();
         let exit = job.child.as_mut().and_then(|child| child.try_wait().transpose());
         let _ = job.log.read_new();
@@ -206,40 +194,44 @@ impl Runner {
             // Even one that failed can have changed something first.
             news.look_at(job.tool);
         }
-        if let Some(state) = job.ending.take_if(|_| !news.is_looking_at(&job.tool.name)) {
-            // A step run again while the check ran can have changed its answer.
-            let started = job.started;
-            if job.tool.is_check
-                && job.cancelled.is_none()
-                && self.jobs.iter().any(|other| other.started > started)
-            {
-                self.reset(i);
-                return false;
-            }
-            let job = &mut self.jobs[i];
-            if let Some(error) = news.failures.remove(job.tool.name.as_str()) {
-                job.log.lines.push(format!("warning: could not tell what changed: {error}"));
-            }
-            let hide = &self.config.settings.hide;
-            let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
-            let is_notice = |line: &String| notice(line).is_some() && !is_hidden(line);
-            job.notices = job.log.all_lines().filter(is_notice).collect();
-            job.state = state;
-            if job.tool.is_check {
-                if state == State::Passed {
-                    if let Err(error) = self.store.mark_checked() {
-                        job.notices.push(format!("warning: {error:#}"));
-                    }
-                } else if let Some(checked) = self.store.checked() {
-                    let changes = news.items.iter().map(|item| &item.change);
-                    let is_since = |change: &&Change| change.time > checked;
-                    job.suspects = changes.filter(is_since).cloned().collect();
-                }
-            }
-            return true;
+        if let (Some(cancelled), Some(child)) = (job.cancelled, &job.child)
+            && let Some(&(after, signal)) = CANCEL_SIGNALS.get(job.signals_sent)
+            && cancelled.elapsed() >= after
+        {
+            job.signals_sent += 1;
+            let _ = kill_process_group(Pid::from_child(child), signal);
         }
-        self.signal_cancelled(i);
-        false
+        if let Some(state) = job.ending.take_if(|_| !news.is_looking_at(&job.tool.name)) {
+            self.end(i, state, news);
+        }
+    }
+
+    fn end(&mut self, i: usize, state: State, news: &mut News) {
+        // A step run again while the check ran can have changed its answer.
+        let is_outdated = self.jobs.iter().any(|other| other.started > self.jobs[i].started);
+        let job = &mut self.jobs[i];
+        if job.tool.is_check && job.cancelled.is_none() && is_outdated {
+            return self.reset(i);
+        }
+        if let Some(error) = news.failures.remove(job.tool.name.as_str()) {
+            job.log.lines.push(format!("warning: could not tell what changed: {error}"));
+        }
+        let hide = &news.config.settings.hide;
+        let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
+        let is_notice = |line: &String| notice(line).is_some() && !is_hidden(line);
+        job.notices = job.log.all_lines().filter(is_notice).collect();
+        job.state = state;
+        if !job.tool.is_check {
+            return;
+        }
+        if state == State::Passed {
+            if let Err(error) = news.store.mark_checked() {
+                job.notices.push(format!("warning: {error:#}"));
+            }
+        } else if let Some(checked) = news.store.checked() {
+            let changes = news.items.iter().map(|item| &item.change);
+            job.suspects = changes.filter(|change| change.time > checked).cloned().collect();
+        }
     }
 
     pub fn cancel(&mut self, i: usize) {
@@ -259,18 +251,6 @@ impl Runner {
         }
     }
 
-    fn signal_cancelled(&mut self, i: usize) {
-        let job = &mut self.jobs[i];
-        let (Some(cancelled), Some(child)) = (job.cancelled, &job.child) else {
-            return;
-        };
-        let due = CANCEL_SIGNALS.get(job.signals_sent).filter(|(at, _)| cancelled.elapsed() >= *at);
-        if let Some(&(_, signal)) = due {
-            job.signals_sent += 1;
-            let _ = kill_process_group(Pid::from_child(child), signal);
-        }
-    }
-
     /// Runs a step that is over again, and then the check, whose answer it can
     /// change.
     pub fn retry(&mut self, i: usize) {
@@ -284,7 +264,7 @@ impl Runner {
 
     fn reset(&mut self, i: usize) {
         let job = &mut self.jobs[i];
-        *job = Job { since: job.since, ..Job::new(job.tool, job.command, self.store) };
+        *job = Job { since: job.since, ..Job::new(job.tool, job.command, job.log.path.clone()) };
     }
 
     pub fn retry_failed(&mut self) {
@@ -367,17 +347,18 @@ mod tests {
             Sandbox { dir: tempfile::tempdir().unwrap() }
         }
 
-        fn try_runner(&self, config: &str) -> Result<Runner> {
+        fn try_runner(&self, config: &str) -> Result<(Runner, News)> {
             let config = config.replace("$D", self.dir.path().to_str().unwrap());
             let store = Store::open(self.dir.path().join("state")).unwrap();
-            let config = Box::leak(Box::new(Config::parse(&config).unwrap()));
-            Runner::new(config, Box::leak(Box::new(store)), true)
+            let (config, store) =
+                (Box::leak(Box::new(Config::parse(&config).unwrap())), Box::leak(Box::new(store)));
+            Ok((Runner::new(config, store, true)?, News::load(config, store)))
         }
 
         /// A runner for a config in which $D is the sandbox's own folder. Tried
         /// until it starts, since a process another test is starting shares the
         /// last runner's lock until its exec.
-        fn runner(&self, config: &str) -> Runner {
+        fn runner(&self, config: &str) -> (Runner, News) {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 match self.try_runner(config) {
@@ -393,16 +374,14 @@ mod tests {
         }
     }
 
-    fn tick_until(runner: &mut Runner, condition: impl Fn(&Runner) -> bool) -> News {
+    fn tick_until(runner: &mut Runner, news: &mut News, condition: impl Fn(&Runner) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut news = News::load(runner.config, runner.store);
         while !condition(runner) {
             assert!(Instant::now() < deadline, "timed out");
             news.tick();
-            runner.tick(&mut news);
+            runner.tick(news);
             thread::sleep(Duration::from_millis(5));
         }
-        news
     }
 
     fn changes(runner: &Runner, news: &News) -> Vec<String> {
@@ -413,11 +392,11 @@ mod tests {
     #[test]
     fn a_step_starts_once_what_it_waits_for_is_over_even_if_that_failed() {
         let sandbox = Sandbox::new();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[first]\nupdate = 'sleep 0.2; echo first >>$D/order; exit 1'\n\
              [last]\nafter = 'first'\nupdate = 'echo last >>$D/order'",
         );
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(sandbox.read("order"), "first\nlast");
         assert_eq!(runner.jobs[0].state, State::Failed);
         assert_eq!(runner.jobs[1].state, State::Passed);
@@ -429,12 +408,13 @@ mod tests {
         let config = "[tool]\nversions = 'cat $D/list'\nupdate = 'echo jq 3 >$D/list; exit 1'";
         let list = sandbox.dir.path().join("list");
         fs::write(&list, "jq 1\n").unwrap();
-        let mut runner = sandbox.runner(config);
-        News::load(runner.config, runner.store).wait();
+        let (mut runner, mut news) = sandbox.runner(config);
+        news.wait();
         fs::write(&list, "jq 2\n").unwrap();
-        let news = tick_until(&mut runner, Runner::is_done);
+        let mut news = News::load(news.config, news.store);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(changes(&runner, &news), ["jq 2 → 3"]);
-        let all: Vec<_> = runner.store.history().iter().map(Change::versions).collect();
+        let all: Vec<_> = news.store.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
     }
 
@@ -443,15 +423,15 @@ mod tests {
         let sandbox = Sandbox::new();
         let list = sandbox.dir.path().join("list");
         fs::write(&list, "jq 1\n").unwrap();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[tool]\nversions = 'cat $D/list'\n\
              update = 'echo jq 2 >$D/list; until [ -e $D/go ]; do sleep 0.01; done'",
         );
-        tick_until(&mut runner, |_| sandbox.read("list") == "jq 2");
-        News::load(runner.config, runner.store).wait();
-        assert_eq!(runner.store.history().len(), 1);
+        tick_until(&mut runner, &mut news, |_| sandbox.read("list") == "jq 2");
+        News::load(news.config, news.store).wait();
+        assert_eq!(news.store.history().len(), 1);
         fs::write(sandbox.dir.path().join("go"), "").unwrap();
-        let news = tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(changes(&runner, &news), ["jq 1 → 2"]);
     }
 
@@ -459,15 +439,15 @@ mod tests {
     fn a_step_run_again_keeps_what_it_changed_the_first_time() {
         let sandbox = Sandbox::new();
         fs::write(sandbox.dir.path().join("list"), "jq 1\nfd 1\n").unwrap();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[tool]\nversions = 'cat $D/list'\n\
              update = 'if grep -q \"jq 2\" $D/list; then echo jq 2; echo fd 2; \
              else echo jq 2; echo fd 1; fi >$D/new; mv $D/new $D/list; grep -q \"fd 2\" $D/list'",
         );
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Failed);
         runner.retry(0);
-        let news = tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Passed);
         assert_eq!(changes(&runner, &news), ["jq 1 → 2", "fd 1 → 2"]);
     }
@@ -475,30 +455,30 @@ mod tests {
     #[test]
     fn a_check_runs_again_after_a_step_run_again_while_it_ran() {
         let sandbox = Sandbox::new();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[settings]\ncheck = 'echo check >>$D/order; until [ -e $D/go ]; do sleep 0.01; done'\n\
              [tool]\nupdate = 'echo tool >>$D/order'",
         );
-        tick_until(&mut runner, |_| sandbox.read("order") == "tool\ncheck");
+        tick_until(&mut runner, &mut news, |_| sandbox.read("order") == "tool\ncheck");
         runner.retry(0);
-        tick_until(&mut runner, |runner| {
+        tick_until(&mut runner, &mut news, |runner| {
             sandbox.read("order") == "tool\ncheck\ntool" && runner.jobs[0].state.is_over()
         });
         fs::write(sandbox.dir.path().join("go"), "").unwrap();
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(sandbox.read("order"), "tool\ncheck\ntool\ncheck");
     }
 
     #[test]
     fn cancelling_a_step_ends_everything_it_started() {
         let sandbox = Sandbox::new();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[slow]\nupdate = '''sh -c 'echo $$ >$D/pid; exec sleep 30'; true'''\n\
              [next]\nafter = 'slow'\nupdate = 'echo ran >$D/next'",
         );
-        tick_until(&mut runner, |_| !sandbox.read("pid").is_empty());
+        tick_until(&mut runner, &mut news, |_| !sandbox.read("pid").is_empty());
         runner.cancel(0);
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Cancelled);
         assert_eq!(sandbox.read("next"), "ran");
         let pid = sandbox.read("pid").parse().ok().and_then(Pid::from_raw).unwrap();
@@ -508,13 +488,13 @@ mod tests {
     #[test]
     fn no_line_is_lost_when_a_command_opens_its_log_again() {
         let sandbox = Sandbox::new();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[tool]\nupdate = 'echo a long first line; echo second >>/dev/stderr; echo third; \
              until [ -e $D/seen ]; do sleep 0.01; done; echo hi >/dev/stderr; echo last'",
         );
-        tick_until(&mut runner, |runner| runner.jobs[0].log.lines.len() == 3);
+        tick_until(&mut runner, &mut news, |runner| runner.jobs[0].log.lines.len() == 3);
         fs::write(sandbox.dir.path().join("seen"), "").unwrap();
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         let lines = &runner.jobs[0].log.lines;
         assert_eq!(lines, &["a long first line", "second", "third", "hi", "last"]);
     }
@@ -527,8 +507,8 @@ mod tests {
                       [tool]\nversions = 'cat $D/list'\nupdate = 'cp $D/next $D/list'";
         let suspects_after = |next: &str| {
             fs::write(sandbox.dir.path().join("next"), next).unwrap();
-            let mut runner = sandbox.runner(config);
-            tick_until(&mut runner, Runner::is_done);
+            let (mut runner, mut news) = sandbox.runner(config);
+            tick_until(&mut runner, &mut news, Runner::is_done);
             let check = runner.jobs.pop().unwrap();
             check
                 .suspects
@@ -545,11 +525,11 @@ mod tests {
     #[test]
     fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
         let sandbox = Sandbox::new();
-        let mut runner = sandbox.runner(
+        let (mut runner, mut news) = sandbox.runner(
             "[settings]\nhide = 'kernel'\n\
              [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
         );
-        tick_until(&mut runner, Runner::is_done);
+        tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
     }
 
