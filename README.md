@@ -49,7 +49,8 @@ the tools you use.
 | `lately NAME`   | shows only the packages with `NAME` in their name          |
 | `lately update` | runs your updates, and shows what they changed             |
 
-The first run only records what you have, so changes appear from the second. Press `?` for the keys.
+The first run only records what you have, so changes appear from the second. You can start an update
+from `lately` too, in full or one step at a time. Press `?` for the keys.
 
 Without a terminal, `lately` prints the changes you haven't read, and `lately NAME` prints the
 release notes for the last change to that package. `lately update` exits with 1 if anything failed.

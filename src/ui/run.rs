@@ -53,11 +53,13 @@ impl RunView {
             (KeyCode::Char('x'), _) => {
                 return Err("select a running or waiting step to cancel it".into());
             }
-            (KeyCode::Char('r'), Some((i, job))) if job.state.is_over() => self.runner.retry(i),
-            (KeyCode::Char('r'), _) => {
-                return Err("select a finished step to run it again".into());
+            (KeyCode::Char('r'), _) if self.can_run() => {
+                return self.runner.run(self.selected_job()).map_err(|error| format!("{error:#}"));
             }
-            (KeyCode::Char('R'), _) => self.runner.retry_failed(),
+            (KeyCode::Char('r'), _) => return Err("that is still running".into()),
+            (KeyCode::Char('R'), _) => {
+                return self.runner.retry_failed().map_err(|error| format!("{error:#}"));
+            }
             _ => {}
         }
         Ok(())
@@ -66,6 +68,12 @@ impl RunView {
     fn select(&mut self, row: usize) {
         self.selected = row.min(self.runner.jobs.len());
         self.text.reset();
+    }
+
+    /// Whether the selected step is not running, or none is.
+    fn can_run(&self) -> bool {
+        let is_over = |i: usize| self.runner.jobs[i].state.is_over();
+        self.selected_job().map_or_else(|| self.runner.is_done(), is_over)
     }
 
     /// The selected step's first breaking change, or else its first.
@@ -78,12 +86,12 @@ impl RunView {
 
     pub fn progress(&self) -> Vec<Span<'static>> {
         let in_state = |state| self.runner.jobs.iter().filter(move |job| job.state == state);
-        let over = self.runner.jobs.iter().filter(|job| job.state.is_over()).count();
+        let asked = || self.runner.jobs.iter().filter(|job| job.state != State::Idle);
+        let over = asked().filter(|job| job.state.is_over()).count();
         let failed = in_state(State::Failed).count();
         let mut spans = vec![
             spinner().cyan(),
-            format!(" {over}/{} · {}", self.runner.jobs.len(), duration(self.runner.elapsed))
-                .into(),
+            format!(" {over}/{} · {}", asked().count(), duration(self.runner.elapsed)).into(),
         ];
         if failed > 0 {
             spans.push(format!(" · {failed} failed").red());
@@ -96,8 +104,12 @@ impl RunView {
 
     pub fn hints(&self, news: &News) -> Vec<Hint> {
         let mut hints = Vec::new();
-        match self.selected_job().map(|i| &self.runner.jobs[i]) {
-            Some(job) if job.state.is_over() => hints.push(("r", "run again")),
+        let job = self.selected_job().map(|i| &self.runner.jobs[i]);
+        let is_new = job.map_or(!self.runner.has_run(), |job| job.state == State::Idle);
+        match job {
+            None if self.can_run() && is_new => hints.push(("r", "update everything")),
+            Some(_) if self.can_run() && is_new => hints.push(("r", "run this step")),
+            _ if self.can_run() => hints.push(("r", "run again")),
             Some(job) if job.can_cancel() => hints.push(("x", "cancel")),
             _ => {}
         }
@@ -167,7 +179,7 @@ impl RunView {
                 state => report::icon(state),
             };
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
-                (State::Waiting, []) => String::new(),
+                (State::Idle, _) | (State::Waiting, []) => String::new(),
                 (State::Waiting, [name]) => format!("after {name}"),
                 (State::Waiting, names) => format!("after {} others", names.len()),
                 _ => format!("{} {}", count(job.changes.len()), duration(job.elapsed)),
@@ -186,12 +198,18 @@ impl RunView {
         if !lines.is_empty() {
             return lines;
         }
-        let is_done = self.runner.is_done();
-        vec![if is_done { "everything is up to date" } else { "nothing yet" }.dim().into()]
+        let status = match () {
+            () if !self.runner.has_run() => "r updates everything, or only the step you select",
+            () if !self.runner.is_done() => "nothing yet",
+            () if report::all_quiet(&self.runner) => "everything is up to date",
+            () => "nothing changed",
+        };
+        vec![status.dim().into()]
     }
 
     fn nothing_logged(&self, i: usize) -> String {
         match (self.runner.jobs[i].state, &self.runner.waits_for(i)[..]) {
+            (State::Idle, _) => "not run yet".into(),
             (State::Waiting, []) => "about to start".into(),
             (State::Waiting, names) => format!("waiting for {}", names.join(", ")),
             (State::Running, _) => "running, with nothing printed yet".into(),

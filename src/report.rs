@@ -15,6 +15,7 @@ use crate::text::{duration, notice, wrap};
 
 pub fn icon(state: State) -> Span<'static> {
     match state {
+        State::Idle => " ".into(),
         State::Waiting | State::Running => "·".dim(),
         State::Passed => "✓".green(),
         State::Failed => "✗".red(),

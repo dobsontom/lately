@@ -68,16 +68,19 @@ fn run(cli: Cli) -> Result<bool> {
     let config: &Config = Box::leak(Box::new(config));
     let store: &Store = Box::leak(Box::new(Store::open(paths::state_dir())?));
     let is_interactive = stdin().is_terminal() && stdout().is_terminal();
-    let runner = cli.command.map(|Action::Update| Runner::new(config, store, is_interactive));
-    let runner = runner.transpose()?;
+    let is_update = matches!(cli.command, Some(Action::Update));
+    if !is_update && !is_interactive {
+        return print_changes(News::load(config, store), cli.name.as_deref()).map(|()| true);
+    }
+    let mut runner = Runner::new(config, store, is_interactive);
+    if is_update {
+        runner.run(None)?;
+    }
     let news = News::load(config, store);
     if is_interactive {
         return ui::App::new(news, runner, cli.name.unwrap_or_default()).open();
     }
-    match runner {
-        Some(runner) => Ok(update_plainly(news, runner)),
-        None => print_changes(news, cli.name.as_deref()).map(|()| true),
-    }
+    Ok(update_plainly(news, runner))
 }
 
 /// With no terminal to draw on: each step as it ends, and then what they did.

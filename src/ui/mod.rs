@@ -33,7 +33,7 @@ const RUN_HELP: &[Hint] = &[
     ("tab", "switch between the update and the changes"),
     ("enter", "read what the selected step brought"),
     ("x", "cancel the selected step"),
-    ("r", "run the selected step again"),
+    ("r", "run the selected step, or all of them from the summary"),
     ("R", "run again whatever failed or was cancelled"),
 ];
 const HELP: &[Hint] = &[
@@ -87,14 +87,14 @@ pub struct App {
 }
 
 impl App {
-    /// Shows the changes, or an update where there is one to follow.
-    pub fn new(news: News, runner: Option<Runner>, filter: String) -> App {
+    /// Shows the changes, or an update that is under way.
+    pub fn new(news: News, runner: Runner, filter: String) -> App {
         App {
             news,
-            view: if runner.is_some() { View::Run } else { View::Changes },
+            view: if runner.is_done() { View::Changes } else { View::Run },
             has_read: false,
             changes: ChangesView::new(filter),
-            run: runner.map(RunView::new),
+            run: (!runner.jobs.is_empty()).then(|| RunView::new(runner)),
             is_used: false,
             prompt: Prompt::None,
             quit: Quit::No,
@@ -107,12 +107,17 @@ impl App {
         if self.has_read {
             self.news.mark_read()?;
         }
-        let Some(RunView { runner, .. }) = &self.run else {
+        let Some(runner) = self.update() else {
             report::print_warnings(&self.news);
             return Ok(true);
         };
         report::print(runner, &self.news, FAILURE_LINES);
         Ok(runner.passed())
+    }
+
+    /// Once any of it has been run.
+    fn update(&self) -> Option<&Runner> {
+        self.run.as_ref().map(|run| &run.runner).filter(|runner| runner.has_run())
     }
 
     fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
@@ -258,13 +263,14 @@ impl App {
             _ if self.news.checking().next().is_some() => Some("reading release notes"),
             _ => None,
         };
-        if let Some(run) = &self.run {
-            spans.extend(report::verdict(&run.runner, &self.news).spans);
+        let update = self.update();
+        if let Some(runner) = update {
+            spans.extend(report::verdict(runner, &self.news).spans);
             spans.push("  ".into());
         }
         if let Some(doing) = doing {
             spans.extend([format!("{} ", spinner()).cyan(), doing.dim()]);
-        } else if self.run.is_none() && !self.news.unread().is_empty() {
+        } else if update.is_none() && !self.news.unread().is_empty() {
             spans.push(format!("{} unread", self.news.unread().len()).dim());
         }
         Line::from(spans)
@@ -328,7 +334,11 @@ impl App {
             _ => self.changes.hints(&self.news),
         };
         if self.run.is_some() {
-            let other = if self.view == View::Run { "all changes" } else { "back to the update" };
+            let other = match self.view {
+                View::Run => "all changes",
+                View::Changes if self.update().is_some() => "back to the update",
+                View::Changes => "update",
+            };
             hints.push(("tab", other));
         }
         fit_hints(hints, width)
@@ -358,8 +368,10 @@ mod tests {
     fn a_key_answers_what_the_footer_asks() {
         let dir = tempfile::tempdir().unwrap();
         let store: &Store = Box::leak(Box::new(Store::open(dir.path().into()).unwrap()));
-        let news = News::load(Box::leak(Box::default()), store);
-        let mut app = App::new(news, None, String::new());
+        let config = Box::leak(Box::default());
+        let runner = Runner::new(config, store, true);
+        let news = News::load(config, store);
+        let mut app = App::new(news, runner, String::new());
         let mut press = |key: KeyCode| {
             app.press(KeyEvent::new(key, KeyModifiers::NONE));
             (app.footer(80).to_string(), app.quit == Quit::Now)

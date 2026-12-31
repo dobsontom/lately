@@ -19,6 +19,8 @@ use crate::{shell, versions};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
+    /// Not asked to run yet.
+    Idle,
     Waiting,
     Running,
     Passed,
@@ -59,7 +61,7 @@ pub struct Job {
 impl Job {
     fn new(tool: &'static Tool, command: &'static str, log: PathBuf) -> Job {
         Job {
-            state: State::Waiting,
+            state: State::Idle,
             log: Log::new(log),
             notices: Vec::new(),
             suspects: Vec::new(),
@@ -94,8 +96,9 @@ pub struct Runner {
     /// Time spent with steps to run, so leaving the interface open adds none.
     pub elapsed: Duration,
     last_tick: Instant,
-    /// Held for as long as this runs.
-    _lock: File,
+    store: &'static Store,
+    /// Held from the first step this runs until it is closed.
+    lock: Option<File>,
 }
 
 /// How long after a cancel each signal goes out.
@@ -106,15 +109,8 @@ const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
 ];
 
 impl Runner {
-    pub fn new(config: &'static Config, store: &Store, is_detached: bool) -> Result<Runner> {
-        let lock = File::create(store.path("update.lock"))?;
-        match lock.try_lock() {
-            Err(TryLockError::WouldBlock) => bail!("another update is still running"),
-            result => result.context("could not lock")?,
-        }
+    pub fn new(config: &'static Config, store: &'static Store, is_detached: bool) -> Runner {
         let logs = store.path("logs");
-        fs::create_dir_all(&logs)
-            .with_context(|| format!("could not create {}", logs.display()))?;
         let job = |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
@@ -124,20 +120,45 @@ impl Runner {
             job.looks_at.extend(config.tools.iter().filter(follows));
             can_run.then_some(job)
         };
-        let jobs: Vec<Job> = thread::scope(|scope| {
+        let jobs = thread::scope(|scope| {
             let looks: Vec<_> = config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
             looks.into_iter().filter_map(|look| look.join().expect("no panic")).collect()
         });
-        if jobs.is_empty() {
-            bail!("nothing in the config has an `update` that can run here");
-        }
-        Ok(Runner {
+        Runner {
             jobs,
             is_detached,
             elapsed: Duration::ZERO,
             last_tick: Instant::now(),
-            _lock: lock,
-        })
+            store,
+            lock: None,
+        }
+    }
+
+    /// Runs a step that is not running, or all of them, and then the check, whose
+    /// answer any of them can change.
+    pub fn run(&mut self, step: Option<usize>) -> Result<()> {
+        if self.jobs.is_empty() {
+            bail!("nothing in the config has an `update` that can run here");
+        }
+        if self.lock.is_none() {
+            let lock = File::create(self.store.path("update.lock"))?;
+            match lock.try_lock() {
+                Err(TryLockError::WouldBlock) => bail!("another update is still running"),
+                result => result.context("could not lock")?,
+            }
+            let logs = self.store.path("logs");
+            fs::create_dir_all(&logs)
+                .with_context(|| format!("could not create {}", logs.display()))?;
+            self.lock = Some(lock);
+        }
+        for i in 0..self.jobs.len() {
+            let job = &self.jobs[i];
+            let is_asked = step.is_none_or(|step| step == i) || job.tool.is_check;
+            if job.state.is_over() && is_asked {
+                self.reset(i);
+            }
+        }
+        Ok(())
     }
 
     /// Starts and ends steps. One whose tool is still being looked at waits, so
@@ -163,8 +184,12 @@ impl Runner {
         self.jobs.iter().all(|job| job.state.is_over())
     }
 
+    pub fn has_run(&self) -> bool {
+        self.jobs.iter().any(|job| job.state != State::Idle)
+    }
+
     pub fn passed(&self) -> bool {
-        self.jobs.iter().all(|job| job.state == State::Passed)
+        self.jobs.iter().all(|job| matches!(job.state, State::Idle | State::Passed))
     }
 
     /// The steps a waiting one cannot start before.
@@ -272,20 +297,10 @@ impl Runner {
         }
     }
 
-    /// Runs a step that is over again, and then the check, whose answer it can
-    /// change.
-    pub fn retry(&mut self, i: usize) {
-        for j in 0..self.jobs.len() {
-            let job = &self.jobs[j];
-            if job.state.is_over() && (i == j || job.tool.is_check) {
-                self.reset(j);
-            }
-        }
-    }
-
     fn reset(&mut self, i: usize) {
         let job = &mut self.jobs[i];
         *job = Job {
+            state: State::Waiting,
             since: job.since,
             changes: mem::take(&mut job.changes),
             looks_at: mem::take(&mut job.looks_at),
@@ -293,12 +308,13 @@ impl Runner {
         };
     }
 
-    pub fn retry_failed(&mut self) {
+    pub fn retry_failed(&mut self) -> Result<()> {
         for i in 0..self.jobs.len() {
             if matches!(self.jobs[i].state, State::Failed | State::Cancelled) {
-                self.retry(i);
+                self.run(Some(i))?;
             }
         }
+        Ok(())
     }
 }
 
@@ -379,12 +395,18 @@ mod tests {
             Sandbox { dir: tempfile::tempdir().unwrap() }
         }
 
-        fn try_runner(&self, config: &str) -> Result<(Runner, News)> {
+        fn idle_runner(&self, config: &str) -> (Runner, News) {
             let config = config.replace("$D", self.dir.path().to_str().unwrap());
             let store = Store::open(self.dir.path().join("state")).unwrap();
             let (config, store) =
                 (Box::leak(Box::new(Config::parse(&config).unwrap())), Box::leak(Box::new(store)));
-            Ok((Runner::new(config, store, true)?, News::load(config, store)))
+            (Runner::new(config, store, true), News::load(config, store))
+        }
+
+        fn try_runner(&self, config: &str) -> Result<(Runner, News)> {
+            let (mut runner, news) = self.idle_runner(config);
+            runner.run(None)?;
+            Ok((runner, news))
         }
 
         /// A runner for a config in which $D is the sandbox's own folder. Tried
@@ -492,7 +514,7 @@ mod tests {
         );
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Failed);
-        runner.retry(0);
+        runner.run(Some(0)).unwrap();
         assert_eq!(changes(&runner.jobs[0], &news), ["jq 1 → 2"]);
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Passed);
@@ -507,13 +529,30 @@ mod tests {
              [tool]\nupdate = 'echo tool >>$D/order'",
         );
         tick_until(&mut runner, &mut news, |_| sandbox.read("order") == "tool\ncheck");
-        runner.retry(0);
+        runner.run(Some(0)).unwrap();
         tick_until(&mut runner, &mut news, |runner| {
             sandbox.read("order") == "tool\ncheck\ntool" && runner.jobs[0].state.is_over()
         });
         fs::write(sandbox.dir.path().join("go"), "").unwrap();
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(sandbox.read("order"), "tool\ncheck\ntool\ncheck");
+    }
+
+    #[test]
+    fn nothing_runs_until_asked_and_then_only_that_step_and_the_check() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.idle_runner(
+            "[settings]\ncheck = 'echo check >>$D/order'\n\
+             [first]\nupdate = 'echo first >>$D/order'\n\
+             [second]\nafter = 'first'\nupdate = 'echo second >>$D/order'",
+        );
+        news.wait();
+        runner.tick(&mut news);
+        assert!(!runner.has_run());
+        runner.run(Some(1)).unwrap();
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        assert_eq!(sandbox.read("order"), "second\ncheck");
+        assert!(runner.passed());
     }
 
     #[test]
