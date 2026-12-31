@@ -28,14 +28,15 @@ $ lately update
 
 ## Installation
 
-Lately runs on Linux and macOS. It needs Git, and Rust 1.91 or later to build it.
+Lately runs on Linux and macOS, and needs Git.
 
 ```sh
-cargo install --git https://github.com/dobsontom/lately
+brew install dobsontom/tap/lately
 ```
 
-Then save [`config.example.toml`](config.example.toml) as `~/.config/lately/config.toml`, and keep
-the tools you use.
+You can also build it with `cargo install lately`, which needs Rust 1.91 or later, or download it
+with `cargo binstall lately`. Each [release](https://github.com/dobsontom/lately/releases/latest)
+has the binaries too, and a script that installs the right one.
 
 ## Usage
 
@@ -45,8 +46,9 @@ the tools you use.
 | `lately NAME`   | shows only the packages with `NAME` in their name          |
 | `lately update` | runs your updates, and shows what they changed             |
 
-The first run only records what you have, so changes appear from the second. You can start an update
-from `lately` too, in full or one step at a time. Press `?` for the keys.
+The first run writes a config to start from, and records what you have. Changes appear from the
+second. You can start an update from `lately` too, in full or one step at a time. Press `?` for the
+keys.
 
 ![An update part-way through, with two steps finished, one waiting, and the log of the one running](assets/update.png)
 
