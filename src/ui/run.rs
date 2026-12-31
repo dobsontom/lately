@@ -8,11 +8,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListItem, ListState, Paragraph};
 
 use super::widgets::{Hint, TextPane, list, pane, row, split};
-use crate::history::Change;
 use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
-use crate::text::{day, day_name, duration};
+use crate::text::{day, day_name, duration, notice};
 
 const LIST_WIDTH: u16 = 32;
 /// The end of a log is all that is drawn, since wrapping it costs time on every
@@ -54,9 +53,9 @@ impl RunView {
                     .map(Some);
             }
             (KeyCode::Char('x'), Some((_, job)))
-                if job.state == State::Running && !job.step.can_cancel =>
+                if job.state == State::Running && !job.tool.can_cancel =>
             {
-                return Err(format!("{} is not safe to stop half way", job.step.name));
+                return Err(format!("{} is not safe to stop half way", job.tool.name));
             }
             (KeyCode::Char('x'), Some((i, job))) if !job.state.is_over() => self.runner.cancel(i),
             (KeyCode::Char('x'), _) => {
@@ -81,8 +80,7 @@ impl RunView {
     fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
-        let changes = jobs.iter().flat_map(|job| &job.changes);
-        let changes: Vec<usize> = changes.filter_map(|change| news.position(change)).collect();
+        let changes: Vec<usize> = jobs.iter().flat_map(|job| job.changes(news)).collect();
         let breaking = changes.iter().find(|&&i| news.items[i].is_breaking());
         breaking.or(changes.first()).copied()
     }
@@ -93,14 +91,14 @@ impl RunView {
         let failed = in_state(State::Failed).count();
         let mut spans = vec![
             spinner.cyan(),
-            format!(" {over}/{} · {}", self.runner.jobs.len(), duration(self.runner.elapsed()))
+            format!(" {over}/{} · {}", self.runner.jobs.len(), duration(self.runner.elapsed))
                 .into(),
         ];
         if failed > 0 {
             spans.push(format!(" · {failed} failed").red());
         }
         let running: Vec<&str> =
-            in_state(State::Running).map(|job| job.step.name.as_str()).collect();
+            in_state(State::Running).map(|job| job.tool.name.as_str()).collect();
         spans.push(format!("   {}", running.join(" · ")).dim());
         spans
     }
@@ -109,7 +107,7 @@ impl RunView {
         let mut hints = Vec::new();
         match self.selected_job().map(|i| &self.runner.jobs[i]) {
             Some(job) if job.state.is_over() => hints.push(("r", "run again")),
-            Some(job) if job.state == State::Waiting || job.step.can_cancel => {
+            Some(job) if job.state == State::Waiting || job.tool.can_cancel => {
                 hints.push(("x", "cancel"));
             }
             _ => {}
@@ -144,18 +142,19 @@ impl RunView {
             return self.text.draw(frame, right, "summary", lines, false);
         };
         let job = &self.runner.jobs[i];
-        let title = format!("{} · {}", job.step.name, job.step.about);
+        let title =
+            format!("{} · {}", job.tool.name, job.tool.about.as_deref().unwrap_or(job.command));
         let log: Vec<String> = job.log.all_lines().collect();
         let log: Vec<Line> = log[log.len().saturating_sub(LOG_LINES)..]
             .iter()
-            .map(|line| Line::styled(line.clone(), report::log_style(line)))
+            .map(|line| Line::from(line.clone()).fg(notice(line).unwrap_or_default()))
             .collect();
-        if log.is_empty() && job.changes.is_empty() {
+        let mut changes = report::change_lines(job.changes(news).map(|i| &news.items[i].change));
+        changes.extend(report::suspect_lines(job));
+        if log.is_empty() && changes.is_empty() {
             let lines = self.nothing_logged(i, news);
             return self.text.draw(frame, right, &title, lines, false);
         }
-        let mut changes = report::change_lines(&job.changes);
-        changes.extend(report::suspect_lines(job));
         if log.is_empty() {
             return self.text.draw(frame, right, &title, changes, false);
         }
@@ -171,12 +170,12 @@ impl RunView {
 
     fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
         let width = usize::from(area.width).saturating_sub(4);
-        let changed = self.runner.jobs.iter().map(|job| job.changes.len()).sum();
+        let changed = self.runner.jobs.iter().flat_map(|job| job.changes(news)).count();
         let mut rows =
             vec![ListItem::new(row(" ".into(), "summary", &count(changed), width).bold())];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
-                State::Running if job.is_cancelling() => spinner.yellow(),
+                State::Running if job.cancelled.is_some() => spinner.yellow(),
                 State::Running => spinner.cyan(),
                 state => report::icon(state),
             };
@@ -184,9 +183,9 @@ impl RunView {
                 (State::Waiting, []) => String::new(),
                 (State::Waiting, [name]) => format!("after {name}"),
                 (State::Waiting, names) => format!("after {} others", names.len()),
-                _ => format!("{} {}", count(job.changes.len()), duration(job.elapsed())),
+                _ => format!("{} {}", count(job.changes(news).count()), duration(job.elapsed)),
             };
-            rows.push(ListItem::new(row(icon, &job.step.name, detail.trim(), width)));
+            rows.push(ListItem::new(row(icon, &job.tool.name, detail.trim(), width)));
         }
         self.list.select(Some(self.selected));
         let steps = list("steps", rows, news.config.settings.highlight);
@@ -214,13 +213,11 @@ impl RunView {
         };
         let mut lines = vec![status.into()];
         let changes = || news.items.iter().map(|item| &item.change);
-        let past = || changes().filter(|change| change.tool == job.step.name);
+        let past = || changes().filter(|change| change.tool == job.tool.name);
         if let Some(last) = past().next_back() {
-            let changes: Vec<Change> =
-                past().filter(|change| change.time == last.time).cloned().collect();
             let when = format!("last changed {}:", day_name(day(last.time)));
             lines.extend([Line::default(), when.dim().into()]);
-            lines.extend(report::change_lines(&changes));
+            lines.extend(report::change_lines(past().filter(|change| change.time == last.time)));
         }
         lines
     }

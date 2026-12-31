@@ -81,9 +81,9 @@ impl App {
     pub fn new(news: News, runner: Option<Runner>, filter: String) -> App {
         App {
             news,
-            changes: ChangesView::new(filter),
             view: if runner.is_some() { View::Run } else { View::Changes },
-            has_read: runner.is_none(),
+            has_read: runner.is_none() && filter.is_empty(),
+            changes: ChangesView::new(filter),
             run: runner.map(RunView::new),
             message: String::new(),
             is_used: false,
@@ -100,18 +100,10 @@ impl App {
             self.news.mark_read()?;
         }
         let Some(RunView { runner, .. }) = &self.run else {
-            for warning in &self.news.look.warnings {
-                eprintln!("warning: {warning}");
-            }
+            report::print_warnings(&self.news);
             return Ok(true);
         };
-        report::print_lines(&report::run_lines(runner, &self.news, FAILURE_LINES, None));
-        for job in runner.jobs.iter().filter(|job| !job.state.is_over()) {
-            println!("{} is still running: {}", job.step.name, job.log.path.display());
-        }
-        let mut last = report::verdict(runner);
-        last.spans.extend(report::next_step(runner));
-        report::print_lines(&[last]);
+        report::print(runner, &self.news, FAILURE_LINES);
         Ok(runner.passed())
     }
 
@@ -119,7 +111,8 @@ impl App {
         loop {
             self.tick();
             let is_over = self.run.as_ref().is_none_or(|run| run.runner.is_done());
-            let is_quiet = self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner));
+            let is_quiet =
+                self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner, &self.news));
             if self.quit == Quit::Now
                 || (self.quit == Quit::Stopping && is_over)
                 || (is_quiet && !self.is_used)
@@ -134,13 +127,13 @@ impl App {
     }
 
     fn tick(&mut self) {
-        if self.run.as_mut().is_some_and(|run| !run.runner.tick(&self.news.look).is_empty()) {
-            self.news.reload();
-        }
         if self.view == View::Changes {
             self.changes.tick(&mut self.news);
         }
         self.news.tick();
+        if let Some(run) = &mut self.run {
+            run.runner.tick(&mut self.news);
+        }
     }
 
     fn spinner(&self) -> &'static str {
@@ -219,7 +212,7 @@ impl App {
     // === Drawing ===
 
     fn draw(&mut self, frame: &mut Frame) {
-        let width = self.news.config.settings.width;
+        let width = self.news.config.settings.width.unwrap_or(160);
         let area = Rect::new(0, 0, width, self.height()).intersection(frame.area());
         let [header, body, footer] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
@@ -239,7 +232,7 @@ impl App {
     }
 
     fn height(&self) -> u16 {
-        let most = self.news.config.settings.height;
+        let most = self.news.config.settings.height.unwrap_or(50);
         let lines = match (&self.run, self.view) {
             _ if self.help => RUN_HELP.len() + HELP.len(),
             (Some(run), View::Run) => run.height(&self.news),
@@ -255,18 +248,18 @@ impl App {
                 spans.extend(run.progress(spinner));
                 return Line::from(spans);
             }
-            _ if !self.news.look.is_over() => Some("looking at what is installed"),
-            _ if self.news.is_checking() => Some("reading release notes"),
+            _ if self.news.is_looking() => Some("looking at what is installed"),
+            _ if self.news.is_checking(0) => Some("reading release notes"),
             _ => None,
         };
         if let Some(run) = &self.run {
-            spans.extend(report::verdict(&run.runner).spans);
+            spans.extend(report::verdict(&run.runner, &self.news).spans);
             spans.push("  ".into());
         }
         if let Some(doing) = doing {
             spans.extend([format!("{spinner} ").cyan(), doing.dim()]);
-        } else if self.run.is_none() && self.news.unread() > 0 {
-            spans.push(format!("{} unread", self.news.unread()).dim());
+        } else if self.run.is_none() && !self.news.unread().is_empty() {
+            spans.push(format!("{} unread", self.news.unread().len()).dim());
         }
         Line::from(spans)
     }
@@ -281,7 +274,7 @@ impl App {
 
     fn draw_welcome(&self, frame: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
-        if self.news.look.is_over() {
+        if !self.news.is_looking() {
             let (packages, tools) = self.news.following();
             if tools > 0 {
                 lines.push(format!("Following {packages} packages from {tools} tools.").into());
@@ -313,7 +306,7 @@ impl App {
             Quit::Stopping => {
                 let jobs = self.run.iter().flat_map(|run| &run.runner.jobs);
                 let running = jobs.filter(|job| job.state == State::Running);
-                let names = running.map(|job| job.step.name.as_str()).collect::<Vec<_>>();
+                let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>();
                 let names = names.join(", ");
                 return format!(" stopping {names}: q again leaves it running").yellow().into();
             }

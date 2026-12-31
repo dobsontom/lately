@@ -6,6 +6,7 @@ use anstream::adapter::strip_str;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
+use ratatui::style::Color;
 
 /// What a terminal would leave on the line: no escape sequences, and only what
 /// follows the last carriage return.
@@ -16,40 +17,24 @@ pub fn clean_line(raw: &[u8]) -> String {
     strip_str(text).to_string().replace('\t', "    ")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Notice {
-    Error,
-    Warning,
-}
-
-/// Whether a line is worth showing even when its step passes. Everything else a
-/// command prints stays in its log.
-pub fn notice(line: &str) -> Option<Notice> {
-    let opens_with = |words: &[&str]| {
-        words
-            .iter()
-            .any(|word| line.strip_prefix(word).is_some_and(|rest| rest.starts_with([':', ' '])))
-    };
-    if opens_with(&["error", "Error", "ERROR", "✗"]) {
-        Some(Notice::Error)
-    } else if opens_with(&["note", "warning", "Warning", "WARNING", "WARN"])
-        || line.starts_with("W: ")
-    {
-        Some(Notice::Warning)
-    } else {
-        None
+/// The colour of a line worth showing even when its step passes. Everything else
+/// a command prints stays in its log.
+pub fn notice(line: &str) -> Option<Color> {
+    let (word, _) = line.split_once([':', ' '])?;
+    match word {
+        "error" | "Error" | "ERROR" | "✗" => Some(Color::Red),
+        "note" | "warning" | "Warning" | "WARNING" | "WARN" | "W" => Some(Color::Yellow),
+        _ => None,
     }
 }
 
 /// The text broken between words, except where a word alone is too long.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
-    for word in text.split(' ') {
+    for word in text.split_inclusive(' ') {
         let line = lines.last_mut().expect("starts with one");
-        if line.is_empty() {
-            line.push_str(word);
-        } else if line.chars().count() + 1 + word.chars().count() <= width {
-            line.push(' ');
+        let length = line.chars().count() + word.trim_end().chars().count();
+        if length <= width || line.trim().is_empty() {
             line.push_str(word);
         } else {
             lines.push(word.to_string());
@@ -99,9 +84,14 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_line_keeps_its_indent() {
+        assert_eq!(wrap("   | one two", 9), ["   | one ", "two"]);
+    }
+
+    #[test]
     fn only_lines_that_open_with_a_warning_are_notices() {
-        assert_eq!(notice("error: no space left"), Some(Notice::Error));
-        assert_eq!(notice("Warning: foo 1.2 is deprecated"), Some(Notice::Warning));
+        assert_eq!(notice("error: no space left"), Some(Color::Red));
+        assert_eq!(notice("Warning: foo 1.2 is deprecated"), Some(Color::Yellow));
         assert_eq!(notice("errors were found"), None);
         assert_eq!(notice("  18.30.0 -> 18.30.1 "), None);
     }

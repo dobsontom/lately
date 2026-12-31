@@ -7,8 +7,6 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 
-use crate::paths;
-
 /// A command line for `sh`, with nothing to read. git would otherwise ask for a
 /// password on the terminal itself, over whatever is drawn there.
 pub fn shell(command: &str) -> Command {
@@ -72,14 +70,10 @@ pub fn is_installed(command: &str) -> bool {
     if program.contains(['=', '$', '(', '\'', '"', '`', ';', '|', '&', '{']) {
         return true;
     }
-    succeeds(shell("command -v -- \"$1\"").args(["sh", &paths::expand(program)]))
+    passes(&format!("command -v -- {program}"))
 }
 
 pub fn passes(test: &str) -> bool {
-    succeeds(&mut shell(test))
-}
-
-fn succeeds(command: &mut Command) -> bool {
-    let status = command.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let status = shell(test).stdout(Stdio::null()).stderr(Stdio::null()).status();
     status.is_ok_and(|status| status.success())
 }

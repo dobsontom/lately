@@ -20,12 +20,12 @@ pub struct Config {
 /// The one table that is not a tool.
 const SETTINGS: &str = "settings";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// The most columns and rows the interface takes up.
-    pub width: u16,
-    pub height: u16,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
     /// The background of the selected row. None swaps the text and background,
     /// which can be read in any theme.
     #[serde(deserialize_with = "colour")]
@@ -43,21 +43,7 @@ pub struct Settings {
     pub config: Vec<String>,
 }
 
-impl Default for Settings {
-    fn default() -> Settings {
-        Settings {
-            width: 160,
-            height: 50,
-            highlight: None,
-            check: None,
-            hide: Vec::new(),
-            explain: None,
-            config: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     #[serde(skip)]
@@ -88,6 +74,9 @@ pub struct Tool {
     /// Exceptions for single packages.
     #[serde(default)]
     pub package: BTreeMap<String, Package>,
+    /// Whether this is the `check` from the settings, which runs after the rest.
+    #[serde(skip)]
+    pub is_check: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -133,9 +122,9 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config> {
-        let config: Config = toml::from_str(text)?;
+        let mut config: Config = toml::from_str(text)?;
         for tool in &config.tools {
-            let is_plain = |c: char| c.is_alphanumeric() || "-_. ".contains(c);
+            let is_plain = |c: char| c.is_alphanumeric() || "-_.".contains(c);
             if !tool.name.chars().all(is_plain) {
                 bail!("[{}] has to be letters, numbers, dashes, or dots", tool.name);
             }
@@ -147,23 +136,32 @@ impl Config {
             }
         }
         config.check_order()?;
+        if let Some(command) = &config.settings.check {
+            config.tools.push(Tool {
+                name: "health check".into(),
+                about: Some("whether things still work".into()),
+                update: Some(command.clone()),
+                after: config.tools.iter().map(|tool| tool.name.clone()).collect(),
+                can_cancel: true,
+                is_check: true,
+                ..Tool::default()
+            });
+        }
         Ok(config)
     }
 
     /// Fails where tools wait for each other, since none would ever start.
     fn check_order(&self) -> Result<()> {
         let mut waiting: Vec<&Tool> = self.tools.iter().collect();
-        loop {
+        while !waiting.is_empty() {
             let names: Vec<&str> = waiting.iter().map(|tool| tool.name.as_str()).collect();
             let waits = |tool: &&Tool| tool.after.iter().any(|name| names.contains(&name.as_str()));
             waiting.retain(waits);
-            if waiting.is_empty() {
-                return Ok(());
-            }
             if waiting.len() == names.len() {
                 bail!("these run after each other: {}", names.join(", "));
             }
         }
+        Ok(())
     }
 }
 

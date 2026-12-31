@@ -1,15 +1,14 @@
 //! What an update did, as lines for the interface, the terminal, or a pipe.
 
-use std::io::{IsTerminal, stdout};
-
+use anstream::println;
 use ratatui::backend::IntoCrossterm;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::history::Change;
-use crate::news::News;
+use crate::news::{Item, News};
 use crate::runner::{Job, Runner, State};
-use crate::text::{Notice, duration, notice, wrap};
+use crate::text::{duration, notice, wrap};
 
 pub fn icon(state: State) -> Span<'static> {
     match state {
@@ -20,18 +19,9 @@ pub fn icon(state: State) -> Span<'static> {
     }
 }
 
-pub fn log_style(line: &str) -> Style {
-    match notice(line) {
-        Some(Notice::Error) => Style::new().red(),
-        Some(Notice::Warning) => Style::new().yellow(),
-        None => Style::new(),
-    }
-}
-
-pub fn change_lines(changes: &[Change]) -> Vec<Line<'static>> {
-    let width = changes.iter().map(|change| change.name.chars().count()).max().unwrap_or(0);
+pub fn change_lines<'a>(changes: impl Iterator<Item = &'a Change> + Clone) -> Vec<Line<'static>> {
+    let width = changes.clone().map(|change| change.name.chars().count()).max().unwrap_or(0);
     changes
-        .iter()
         .map(|change| Line::from(vec![format!("{:<width$}  ", change.name).into(), amount(change)]))
         .collect()
 }
@@ -51,7 +41,7 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
         State::Cancelled => "cancelled",
         _ => return None,
     };
-    let text = match job.elapsed() {
+    let text = match job.elapsed {
         time if time.is_zero() => what.to_string(),
         time => format!("{what} after {}", duration(time)),
     };
@@ -61,7 +51,7 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
 /// The end of a failed step's log, or the warnings in any other's.
 fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
     let styled = |line: &String| {
-        let style = log_style(line);
+        let style = Style { fg: notice(line), ..Style::new() };
         let parts = wrap(line, width.unwrap_or(usize::MAX));
         parts.into_iter().map(move |part| Line::from(Span::styled(part, style)))
     };
@@ -88,27 +78,13 @@ pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
         return Vec::new();
     }
     let mut lines = vec!["changed since it last passed:".bold().into()];
-    lines.extend(change_lines(&job.suspects));
+    lines.extend(change_lines(job.suspects.iter()));
     lines
-}
-
-/// The lines beside a label on the first of them.
-fn beside(label: Vec<Span<'static>>, lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
-    let indent = " ".repeat(Line::from(label.clone()).width());
-    let mut label = Some(label);
-    lines
-        .into_iter()
-        .map(|line| {
-            let mut spans = label.take().unwrap_or_else(|| vec![indent.clone().into()]);
-            spans.extend(line.spans);
-            Line::from(spans)
-        })
-        .collect()
 }
 
 /// Whether a finished run left nothing to read.
-pub fn all_quiet(runner: &Runner) -> bool {
-    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
+pub fn all_quiet(runner: &Runner, news: &News) -> bool {
+    let is_quiet = |job: &Job| job.changes(news).next().is_none() && job.notices.is_empty();
     runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
 }
 
@@ -119,93 +95,103 @@ pub fn run_lines(
     failure_lines: usize,
     width: Option<usize>,
 ) -> Vec<Line<'static>> {
-    let over = || runner.jobs.iter().filter(|job| job.state.is_over());
-    let is_breaking = |change| news.position(change).is_some_and(|i| news.items[i].is_breaking());
-    let mut changes: Vec<(&Change, bool)> =
-        over().flat_map(|job| &job.changes).map(|change| (change, is_breaking(change))).collect();
-    changes.sort_by_key(|(_, is_breaking)| !is_breaking);
-    let steps = over().map(|job| &job.step.name);
-    let names = steps.chain(changes.iter().map(|(change, _)| &change.name));
+    let jobs = &runner.jobs;
+    let changes = jobs.iter().flat_map(|job| job.changes(news)).map(|i| &news.items[i]);
+    let (breaking, other): (Vec<&Item>, Vec<_>) = changes.partition(|item| item.is_breaking());
+    let changes = || breaking.iter().chain(&other).map(|item| &item.change);
+    let names = jobs.iter().map(|job| &job.tool.name).chain(changes().map(|change| &change.name));
     let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
-    let room = width.map(|width| width.saturating_sub(name_width + 4));
-    let attention: Vec<(&Job, Vec<Line>)> = over()
-        .map(|job| {
-            let mut lines: Vec<Line> = outcome(job).into_iter().collect();
-            lines.extend(from_log(job, failure_lines, room));
-            (job, lines)
-        })
-        .filter(|(_, lines)| !lines.is_empty())
-        .collect();
     let label = |mark: Span<'static>, name: &str| {
         vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
     };
 
+    let room = width.map(|width| width.saturating_sub(name_width + 4));
     let mut lines = Vec::new();
-    for (job, about) in attention {
-        let mark = if job.state == State::Passed { "!".yellow() } else { icon(job.state) };
-        lines.extend(beside(label(mark, &job.step.name), about));
+    for job in jobs {
+        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, room));
+        for (i, line) in about.enumerate() {
+            let label = match job.state {
+                _ if i > 0 => label(" ".into(), ""),
+                State::Passed => label("!".yellow(), &job.tool.name),
+                state => label(icon(state), &job.tool.name),
+            };
+            lines.push(label.into_iter().chain(line.spans).collect());
+        }
     }
-    if !lines.is_empty() && !changes.is_empty() {
+    if !lines.is_empty() && changes().next().is_some() {
         lines.push(Line::default());
     }
-    for (change, is_breaking) in changes {
-        let mut line = Line::from(amount(change));
-        if is_breaking {
-            line.push_span("   breaking change".yellow());
-        }
-        let mark = if is_breaking { "!".yellow().bold() } else { " ".into() };
-        lines.extend(beside(label(mark, &change.name), vec![line]));
+    for Item { change, .. } in breaking {
+        let mut line = label("!".yellow().bold(), &change.name);
+        line.extend([amount(change), "   breaking change".yellow()]);
+        lines.push(line.into());
+    }
+    for Item { change, .. } in other {
+        let mut line = label(" ".into(), &change.name);
+        line.push(amount(change));
+        lines.push(line.into());
     }
     lines
 }
 
-pub fn verdict(runner: &Runner) -> Line<'static> {
+pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
     let count = |state| runner.jobs.iter().filter(|job| job.state == state).count();
     let (failed, cancelled) = (count(State::Failed), count(State::Cancelled));
-    let changed = match runner.changes().count() {
+    let running = count(State::Running);
+    let all = || runner.jobs.iter().flat_map(|job| job.changes(news));
+    let changed = match all().count() {
         0 => None,
-        n if runner.changes().all(|c| c.old.is_some() && c.new.is_some()) => {
-            Some(format!("{n} updated"))
-        }
+        n if all().all(|i| news.items[i].can_break()) => Some(format!("{n} updated")),
         n => Some(format!("{n} changed")),
     };
     let counts = [
         (failed > 0).then(|| format!("{failed} failed")),
         (cancelled > 0).then(|| format!("{cancelled} cancelled")),
+        (running > 0).then(|| format!("{running} still running")),
         changed.clone(),
     ];
     let counts = counts.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let verdict = match () {
         () if failed > 0 => format!("✗ {counts}").red(),
-        () if cancelled > 0 => format!("⊘ {counts}").yellow(),
+        () if cancelled + running > 0 => format!("⊘ {counts}").yellow(),
         () if changed.is_some() => format!("✓ {counts}").green(),
-        () if all_quiet(runner) => "✓ everything up to date".green(),
+        () if all_quiet(runner, news) => "✓ everything up to date".green(),
         () => "✓ done".green(),
     };
-    let time = format!(" · {}", duration(runner.elapsed()));
+    let time = format!(" · {}", duration(runner.elapsed));
     Line::from(vec![verdict.bold(), time.dim()])
 }
 
 /// What to do next, for under the verdict once the prompt is back.
-pub fn next_step(runner: &Runner) -> Option<Span<'static>> {
+fn next_step(runner: &Runner, news: &News) -> Option<Span<'static>> {
     let name = env!("CARGO_PKG_NAME");
     if runner.jobs.iter().any(|job| job.state == State::Failed) {
         Some(" · run it again to retry".dim())
-    } else if runner.jobs.iter().any(|job| !job.changes.is_empty()) {
+    } else if runner.jobs.iter().any(|job| job.changes(news).next().is_some()) {
         Some(format!(" · {name} for details").dim())
     } else {
         None
     }
 }
 
-pub fn print_lines(lines: &[Line]) {
+pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
+    let mut lines = run_lines(runner, news, failure_lines, None);
+    for job in runner.jobs.iter().filter(|job| job.state == State::Running) {
+        let log = job.log.path.display();
+        lines.push(format!("{} is still running: {log}", job.tool.name).into());
+    }
+    let mut last = verdict(runner, news);
+    last.spans.extend(next_step(runner, news));
+    lines.push(last);
     for line in lines {
-        if stdout().is_terminal() {
-            let spans = line.spans.iter();
-            let styled = spans.map(|span| span.style.into_crossterm().apply(&span.content));
-            println!("{}", styled.map(|span| span.to_string()).collect::<String>());
-        } else {
-            println!("{}", line.to_string().trim_end());
-        }
+        let styled = line.iter().map(|span| span.style.into_crossterm().apply(&span.content));
+        println!("{}", styled.map(|span| span.to_string()).collect::<String>());
+    }
+    print_warnings(news);
+}
+
+pub fn print_warnings(news: &News) {
+    for (tool, error) in &news.failures {
+        eprintln!("warning: {tool}: {error}");
     }
 }

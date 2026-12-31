@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use crate::config::Tool;
-use crate::history::Change;
 use crate::{paths, shell};
 
 /// Each package's version, by name.
@@ -32,10 +31,14 @@ pub fn read(tool: &Tool) -> Result<Versions> {
 }
 
 /// How many commits a clone moved forward by.
-pub fn count_commits(tool: &Tool, change: &Change) -> Option<usize> {
-    let (old, new) = (change.old.as_deref()?, change.new.as_deref()?);
-    let range = format!("{old}..{new}");
-    let count = shell::git(&clone(tool, &change.name)?, &["rev-list", "--count", &range]);
+pub fn count_commits(
+    tool: &Tool,
+    name: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Option<usize> {
+    let range = format!("{}..{}", old?, new?);
+    let count = shell::git(&clone(tool, name)?, &["rev-list", "--count", &range]);
     count.ok()?.trim().parse().ok().filter(|&count| count > 0)
 }
 

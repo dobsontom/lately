@@ -219,7 +219,7 @@ impl ChangesView {
                 _ if matches!(item.explanation(), Some(Loading::Ready(_))) => "✦".magenta(),
                 Some(Loading::Waiting) => spinner.cyan(),
                 _ if item.is_breaking() => "!".yellow().bold(),
-                _ if news.is_unread(i) => "•".cyan(),
+                _ if news.unread().contains(&i) => "•".cyan(),
                 _ => " ".into(),
             };
             let room = width.saturating_sub(change.name.chars().count() + 3);

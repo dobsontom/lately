@@ -3,7 +3,6 @@
 mod config;
 mod explain;
 mod history;
-mod look;
 mod news;
 mod notes;
 mod paths;
@@ -21,12 +20,13 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anstream::println;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use config::Config;
 use history::Store;
-use news::{NOTES_WAIT, News};
+use news::{Item, NOTES_WAIT, News};
 use runner::Runner;
 
 /// See what changed in the tools you've installed, and whether it matters to you.
@@ -83,26 +83,24 @@ fn run(cli: Cli) -> Result<bool> {
 /// With no terminal to draw on: each step as it ends, and then what they did.
 fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const FAILURE_LINES: usize = 40;
-    let mut done_at = None;
-    loop {
-        for i in runner.tick(&news.look) {
-            let job = &runner.jobs[i];
-            let time = text::duration(job.elapsed());
-            println!("{} {} {time}", report::icon(job.state).content, job.step.name);
-            news.reload();
-        }
+    const TICK: Duration = Duration::from_millis(20);
+    let before = news.items.len();
+    while !runner.is_done() {
         news.tick();
-        if runner.is_done() {
-            let waited = done_at.get_or_insert_with(Instant::now).elapsed();
-            if waited > NOTES_WAIT || !news.is_checking() {
-                break;
-            }
+        for i in runner.tick(&mut news) {
+            let job = &runner.jobs[i];
+            let time = text::duration(job.elapsed);
+            println!("{} {} {time}", report::icon(job.state).content, job.tool.name);
         }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(TICK);
+    }
+    let done = Instant::now();
+    while news.is_checking(before) && done.elapsed() < NOTES_WAIT {
+        news.tick();
+        thread::sleep(TICK);
     }
     println!();
-    report::print_lines(&report::run_lines(&runner, &news, FAILURE_LINES, None));
-    report::print_lines(&[report::verdict(&runner)]);
+    report::print(&runner, &news, FAILURE_LINES);
     runner.passed()
 }
 
@@ -126,14 +124,10 @@ fn load_config(path: &Path) -> Result<Config> {
 /// Without a terminal: every unread change, or the last to one package with its
 /// release notes.
 fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
-    news.look.wait();
-    news.reload();
-    for warning in &news.look.warnings {
-        eprintln!("warning: {warning}");
-    }
+    news.wait();
+    report::print_warnings(&news);
     let Some(name) = name else {
-        for i in (0..news.items.len()).rev().filter(|&i| news.is_unread(i)) {
-            let change = &news.items[i].change;
+        for Item { change, .. } in news.items[news.unread()].iter().rev() {
             println!("{:<14}{:<24}{}", change.tool, change.name, change.summary());
         }
         return Ok(());

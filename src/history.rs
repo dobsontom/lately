@@ -68,29 +68,22 @@ impl Store {
 
     /// Compares a tool's versions with the last ones seen, and saves both them
     /// and the differences. A tool seen for the first time has none.
-    pub fn record(&self, tool: &Tool, now: &Versions) -> Result<Vec<Change>> {
+    pub fn record(&self, tool: &Tool, now: &Versions) -> Result<()> {
         let lock = File::create(self.dir.join("lock"))?;
         lock.lock()?;
         let mut installed = self.installed()?;
-        let Some(before) = installed.insert(tool.name.clone(), now.clone()) else {
-            self.save_installed(&installed)?;
-            return Ok(Vec::new());
-        };
+        let before = installed.insert(tool.name.clone(), now.clone());
+        if before.as_ref() == Some(now) {
+            return Ok(());
+        }
         // A pipe hides the failure of all but its last command, so a listing that
         // empties at once is taken for a broken one, not for everything going.
-        if now.is_empty() && !before.is_empty() {
+        if let Some(before) = before.as_ref().filter(|_| now.is_empty()) {
             bail!("nothing is listed, where {} were before", before.len());
         }
-        let mut changes = differences(&tool.name, &before, now);
-        if changes.is_empty() {
-            return Ok(changes);
-        }
-        for change in &mut changes {
-            change.commits = versions::count_commits(tool, change);
-        }
+        let changes = before.map(|before| differences(tool, &before, now)).unwrap_or_default();
         self.append(&changes)?;
-        self.save_installed(&installed)?;
-        Ok(changes)
+        self.save_installed(&installed)
     }
 
     pub fn installed(&self) -> Result<BTreeMap<String, Versions>> {
@@ -113,11 +106,8 @@ impl Store {
     }
 
     fn append(&self, changes: &[Change]) -> Result<()> {
-        let mut lines = String::new();
-        for change in changes {
-            lines += &serde_json::to_string(change)?;
-            lines.push('\n');
-        }
+        let line = |change| serde_json::to_string(change).map(|line| line + "\n");
+        let lines = changes.iter().map(line).collect::<Result<String, _>>()?;
         let path = self.dir.join("history.jsonl");
         OpenOptions::new()
             .create(true)
@@ -163,19 +153,16 @@ impl Store {
     }
 }
 
-fn differences(tool: &str, before: &Versions, now: &Versions) -> Vec<Change> {
+fn differences(tool: &Tool, before: &Versions, now: &Versions) -> Vec<Change> {
     let time = Timestamp::now();
     let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
     names
         .into_iter()
         .filter(|&name| before.get(name) != now.get(name))
-        .map(|name| Change {
-            time,
-            tool: tool.to_string(),
-            name: name.clone(),
-            old: before.get(name).cloned(),
-            new: now.get(name).cloned(),
-            commits: None,
+        .map(|name| {
+            let (old, new) = (before.get(name).cloned(), now.get(name).cloned());
+            let commits = versions::count_commits(tool, name, old.as_deref(), new.as_deref());
+            Change { time, tool: tool.name.clone(), name: name.clone(), old, new, commits }
         })
         .collect()
 }
@@ -204,7 +191,10 @@ mod tests {
     fn changes_are_what_differs_from_the_last_look() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().into()).unwrap();
-        let look = |pairs| store.record(&tool("brew"), &versions(pairs)).unwrap();
+        let look = |pairs| {
+            store.record(&tool("brew"), &versions(pairs)).unwrap();
+            store.history()
+        };
 
         assert_eq!(look(&[("jq", "1.8.1"), ("fd", "10.3.0"), ("bat", "0.26.0")]), []);
         let changes = look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]);
@@ -217,8 +207,7 @@ mod tests {
                 ("jq", "1.8.1 → 1.8.2".to_string()),
             ]
         );
-        assert_eq!(look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]), []);
-        assert_eq!(store.history(), changes);
+        assert_eq!(look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]), changes);
     }
 
     #[test]
@@ -226,9 +215,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().into()).unwrap();
         store.record(&tool("brew"), &versions(&[("jq", "1.8.1")])).unwrap();
-        assert_eq!(store.record(&tool("uv"), &versions(&[])).unwrap(), []);
-        let installed = store.record(&tool("uv"), &versions(&[("ruff", "0.15.0")])).unwrap();
-        assert_eq!(installed.len(), 1);
+        store.record(&tool("uv"), &versions(&[])).unwrap();
+        assert_eq!(store.history(), []);
+        store.record(&tool("uv"), &versions(&[("ruff", "0.15.0")])).unwrap();
+        assert_eq!(store.history().len(), 1);
     }
 
     #[test]
@@ -238,6 +228,7 @@ mod tests {
         let look = |pairs| store.record(&tool("brew"), &versions(pairs));
         look(&[("jq", "1.8.1")]).unwrap();
         assert!(look(&[]).is_err());
-        assert_eq!(look(&[("jq", "1.8.2")]).unwrap()[0].versions(), "1.8.1 → 1.8.2");
+        look(&[("jq", "1.8.2")]).unwrap();
+        assert_eq!(store.history()[0].versions(), "1.8.1 → 1.8.2");
     }
 }

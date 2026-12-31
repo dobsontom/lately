@@ -1,10 +1,11 @@
 //! Runs each tool's update once those it waits for are over, and follows it.
 
 use std::fs::{self, File, TryLockError};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -12,7 +13,7 @@ use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 use crate::config::{Config, Tool};
 use crate::history::{Change, Store};
-use crate::look::{self, Look, Recording};
+use crate::news::News;
 use crate::text::{clean_line, notice};
 use crate::{shell, versions};
 
@@ -31,62 +32,49 @@ impl State {
     }
 }
 
-#[derive(Clone)]
-pub struct Step {
-    pub name: String,
-    pub command: String,
-    pub about: String,
-    after: Vec<String>,
-    pub can_cancel: bool,
-    /// None for the check.
-    tool: Option<&'static Tool>,
-}
-
 pub struct Job {
-    pub step: Step,
+    pub tool: &'static Tool,
+    pub command: &'static str,
     pub state: State,
     pub log: Log,
-    pub changes: Vec<Change>,
     /// Lines worth reading even though it passed.
     pub notices: Vec<String>,
     /// For a check that failed: what changed since it last passed.
     pub suspects: Vec<Change>,
-    started: Option<Instant>,
-    took: Duration,
+    /// How many changes there were before it first started.
+    since: Option<usize>,
+    started: Instant,
+    pub elapsed: Duration,
     child: Option<Child>,
     /// Set once the command has ended, while its changes are being recorded.
-    ending: Option<(State, Option<Recording>)>,
-    cancelled: Option<Instant>,
+    ending: Option<State>,
+    pub cancelled: Option<Instant>,
     signals_sent: usize,
 }
 
 impl Job {
-    fn new(step: Step, logs: &Path) -> Job {
+    fn new(tool: &'static Tool, command: &'static str, store: &Store) -> Job {
         Job {
             state: State::Waiting,
-            log: Log::new(logs.join(format!("{}.log", step.name))),
-            changes: Vec::new(),
+            log: Log::new(store.path("logs").join(format!("{}.log", tool.name))),
             notices: Vec::new(),
             suspects: Vec::new(),
-            started: None,
-            took: Duration::ZERO,
+            since: None,
+            started: Instant::now(),
+            elapsed: Duration::ZERO,
             child: None,
             ending: None,
             cancelled: None,
             signals_sent: 0,
-            step,
+            tool,
+            command,
         }
     }
 
-    pub fn elapsed(&self) -> Duration {
-        match self.started {
-            Some(started) if self.state == State::Running => started.elapsed(),
-            _ => self.took,
-        }
-    }
-
-    pub fn is_cancelling(&self) -> bool {
-        self.state == State::Running && self.cancelled.is_some()
+    /// The places in the news of what it changed, over every time it ran.
+    pub fn changes(&self, news: &News) -> impl Iterator<Item = usize> + Clone {
+        let new = self.since.unwrap_or(news.items.len())..news.items.len();
+        new.filter(|&i| news.items[i].change.tool == self.tool.name)
     }
 }
 
@@ -94,11 +82,11 @@ pub struct Runner {
     pub jobs: Vec<Job>,
     config: &'static Config,
     store: &'static Store,
-    logs: PathBuf,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
     is_detached: bool,
-    active: Duration,
+    /// Time spent with steps to run, so leaving the interface open adds none.
+    pub elapsed: Duration,
     last_tick: Instant,
     /// Held for as long as this runs.
     _lock: File,
@@ -120,17 +108,20 @@ impl Runner {
         let lock = File::create(store.path("update.lock"))?;
         match lock.try_lock() {
             Err(TryLockError::WouldBlock) => bail!("another update is still running"),
-            Err(TryLockError::Error(error)) => return Err(error).context("could not lock"),
-            Ok(()) => {}
+            result => result.context("could not lock")?,
         }
         let logs = store.path("logs");
         fs::create_dir_all(&logs)
             .with_context(|| format!("could not create {}", logs.display()))?;
-        let mut steps: Vec<Step> = config.tools.iter().filter_map(step).collect();
-        if let Some(command) = &config.settings.check {
-            steps.push(check(command, &steps));
-        }
-        let jobs: Vec<Job> = steps.into_iter().map(|step| Job::new(step, &logs)).collect();
+        let job = |tool: &'static Tool| {
+            let command = tool.update.as_deref()?;
+            let can_run = tool.is_check || versions::is_here(tool, Some(command));
+            can_run.then(|| Job::new(tool, command, store))
+        };
+        let jobs: Vec<Job> = thread::scope(|scope| {
+            let looks: Vec<_> = config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
+            looks.into_iter().filter_map(|look| look.join().expect("no panic")).collect()
+        });
         if jobs.is_empty() {
             bail!("nothing in the config has an `update` that can run here");
         }
@@ -138,9 +129,8 @@ impl Runner {
             jobs,
             config,
             store,
-            logs,
             is_detached,
-            active: Duration::ZERO,
+            elapsed: Duration::ZERO,
             last_tick: Instant::now(),
             _lock: lock,
         })
@@ -149,19 +139,19 @@ impl Runner {
     /// Starts and ends steps. Returns those that just ended. One whose tool is
     /// still being looked at waits, so what someone else changed since the last
     /// look is not put down to it.
-    pub fn tick(&mut self, look: &Look) -> Vec<usize> {
+    pub fn tick(&mut self, news: &mut News) -> Vec<usize> {
         if !self.is_done() {
-            self.active += self.last_tick.elapsed();
+            self.elapsed += self.last_tick.elapsed();
         }
         self.last_tick = Instant::now();
-        let ended = (0..self.jobs.len()).filter(|&i| self.poll(i)).collect();
+        let ended = (0..self.jobs.len()).filter(|&i| self.poll(i, news)).collect();
         for i in 0..self.jobs.len() {
             let job = &self.jobs[i];
             if job.state == State::Waiting
-                && !look.is_reading(&job.step.name)
+                && !news.is_looking_at(&job.tool.name)
                 && self.waits_for(i).is_empty()
             {
-                self.start(i);
+                self.start(i, news.items.len());
             }
         }
         ended
@@ -175,26 +165,18 @@ impl Runner {
         self.jobs.iter().all(|job| job.state == State::Passed)
     }
 
-    pub fn changes(&self) -> impl Iterator<Item = &Change> {
-        self.jobs.iter().flat_map(|job| &job.changes)
-    }
-
-    /// Time spent with steps to run, so leaving the interface open adds none.
-    pub fn elapsed(&self) -> Duration {
-        self.active
-    }
-
     /// The steps a waiting one cannot start before.
     pub fn waits_for(&self, i: usize) -> Vec<&str> {
-        let after = &self.jobs[i].step.after;
-        let is_awaited = |job: &&Job| !job.state.is_over() && after.contains(&job.step.name);
-        self.jobs.iter().filter(is_awaited).map(|job| job.step.name.as_str()).collect()
+        let after = &self.jobs[i].tool.after;
+        let is_awaited = |job: &&Job| !job.state.is_over() && after.contains(&job.tool.name);
+        self.jobs.iter().filter(is_awaited).map(|job| job.tool.name.as_str()).collect()
     }
 
-    fn start(&mut self, i: usize) {
+    fn start(&mut self, i: usize, changes_before: usize) {
         let job = &mut self.jobs[i];
-        job.started = Some(Instant::now());
-        match spawn(&job.step.command, &job.log.path, self.is_detached) {
+        job.since.get_or_insert(changes_before);
+        job.started = Instant::now();
+        match spawn(job.command, &job.log.path, self.is_detached) {
             Ok(child) => {
                 job.child = Some(child);
                 job.state = State::Running;
@@ -206,30 +188,44 @@ impl Runner {
         }
     }
 
-    fn poll(&mut self, i: usize) -> bool {
+    fn poll(&mut self, i: usize, news: &mut News) -> bool {
         let job = &mut self.jobs[i];
         if job.state != State::Running {
             return false;
         }
-        job.log.read_new();
-        let is_recorded = |(_, recording): &mut (State, Option<Recording>)| {
-            recording.as_ref().is_none_or(Recording::is_finished)
-        };
-        if let Some((state, recording)) = job.ending.take_if(is_recorded) {
-            match recording.map_or(Ok(Vec::new()), |recording| recording.join().expect("no panic"))
+        job.elapsed = job.started.elapsed();
+        let exit = job.child.as_mut().and_then(|child| child.try_wait().transpose());
+        let _ = job.log.read_new();
+        if let Some(exit) = exit {
+            job.child = None;
+            job.ending = Some(match exit {
+                Ok(status) if status.success() => State::Passed,
+                _ if job.signals_sent > 0 => State::Cancelled,
+                _ => State::Failed,
+            });
+            // Even one that failed can have changed something first.
+            news.look_at(job.tool);
+        }
+        if let Some(state) = job.ending.take_if(|_| !news.is_looking_at(&job.tool.name)) {
+            // A step run again while the check ran can have changed its answer.
+            let started = job.started;
+            if job.tool.is_check
+                && job.cancelled.is_none()
+                && self.jobs.iter().any(|other| other.started > started)
             {
-                Ok(changes) => job.changes.extend(changes),
-                Err(error) => {
-                    job.log.lines.push(format!("warning: could not tell what changed: {error:#}"));
-                }
+                self.reset(i);
+                return false;
+            }
+            let job = &mut self.jobs[i];
+            if let Some(error) = news.failures.remove(job.tool.name.as_str()) {
+                job.log.lines.push(format!("warning: could not tell what changed: {error}"));
             }
             let hide = &self.config.settings.hide;
             let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
             let is_notice = |line: &String| notice(line).is_some() && !is_hidden(line);
             job.notices = job.log.all_lines().filter(is_notice).collect();
-            job.took = job.elapsed();
             job.state = state;
-            if job.step.tool.is_none() {
+            if job.tool.is_check {
                 if state == State::Passed {
                     if let Err(error) = self.store.mark_checked() {
                         job.notices.push(format!("warning: {error:#}"));
@@ -240,21 +236,7 @@ impl Runner {
             }
             return true;
         }
-        let exit = job.child.as_mut().and_then(|child| child.try_wait().transpose());
-        let Some(exit) = exit else {
-            self.signal_cancelled(i);
-            return false;
-        };
-        job.log.read_new();
-        job.child = None;
-        let state = match exit {
-            Ok(status) if status.success() => State::Passed,
-            _ if job.signals_sent > 0 => State::Cancelled,
-            _ => State::Failed,
-        };
-        // Even one that failed can have changed something first.
-        let recording = job.step.tool.map(|tool| look::record(tool, self.store));
-        job.ending = Some((state, recording));
+        self.signal_cancelled(i);
         false
     }
 
@@ -262,7 +244,7 @@ impl Runner {
         let job = &mut self.jobs[i];
         match job.state {
             State::Waiting => job.state = State::Cancelled,
-            State::Running if job.step.can_cancel && job.cancelled.is_none() => {
+            State::Running if job.tool.can_cancel && job.cancelled.is_none() => {
                 job.cancelled = Some(Instant::now());
             }
             _ => {}
@@ -291,12 +273,16 @@ impl Runner {
     /// change.
     pub fn retry(&mut self, i: usize) {
         for j in 0..self.jobs.len() {
-            let job = &mut self.jobs[j];
-            if job.state.is_over() && (i == j || job.step.tool.is_none()) {
-                let changes = std::mem::take(&mut job.changes);
-                *job = Job { changes, ..Job::new(job.step.clone(), &self.logs) };
+            let job = &self.jobs[j];
+            if job.state.is_over() && (i == j || job.tool.is_check) {
+                self.reset(j);
             }
         }
+    }
+
+    fn reset(&mut self, i: usize) {
+        let job = &mut self.jobs[i];
+        *job = Job { since: job.since, ..Job::new(job.tool, job.command, self.store) };
     }
 
     pub fn retry_failed(&mut self) {
@@ -308,30 +294,7 @@ impl Runner {
     }
 }
 
-fn step(tool: &'static Tool) -> Option<Step> {
-    let command = tool.update.clone()?;
-    versions::is_here(tool, Some(&command)).then(|| Step {
-        name: tool.name.clone(),
-        about: tool.about.clone().unwrap_or_else(|| command.clone()),
-        command,
-        after: tool.after.clone(),
-        can_cancel: tool.can_cancel,
-        tool: Some(tool),
-    })
-}
-
-fn check(command: &str, others: &[Step]) -> Step {
-    Step {
-        name: "health check".into(),
-        about: "whether things still work".into(),
-        command: command.into(),
-        after: others.iter().map(|step| step.name.clone()).collect(),
-        can_cancel: true,
-        tool: None,
-    }
-}
-
-fn spawn(command: &str, log: &Path, is_detached: bool) -> std::io::Result<Child> {
+fn spawn(command: &str, log: &Path, is_detached: bool) -> io::Result<Child> {
     File::create(log)?;
     // Appending, or what a command writes by opening /dev/stderr again is
     // written over by its next line.
@@ -364,22 +327,20 @@ impl Log {
         Log { path, lines: Vec::new(), offset: 0, partial: Vec::new() }
     }
 
-    fn read_new(&mut self) {
-        let mut new = Vec::new();
-        let read = File::open(&self.path).and_then(|mut file| {
-            // On Linux, `>/dev/stderr` empties the log.
-            if file.metadata()?.len() < self.offset {
-                self.offset = 0;
-            }
-            file.seek(SeekFrom::Start(self.offset))?;
-            file.read_to_end(&mut new)
-        });
-        self.offset += read.unwrap_or(0) as u64;
-        self.partial.append(&mut new);
-        if let Some(end) = self.partial.iter().rposition(|&byte| byte == b'\n') {
-            let rest = self.partial.split_off(end + 1);
-            let whole = std::mem::replace(&mut self.partial, rest);
-            self.lines.extend(whole[..end].split(|&byte| byte == b'\n').map(clean_line));
+    fn read_new(&mut self) -> io::Result<()> {
+        let mut file = BufReader::new(File::open(&self.path)?);
+        // On Linux, `>/dev/stderr` empties the log.
+        if file.get_ref().metadata()?.len() < self.offset {
+            self.offset = 0;
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        loop {
+            self.offset += file.read_until(b'\n', &mut self.partial)? as u64;
+            let Some(line) = self.partial.strip_suffix(b"\n") else {
+                return Ok(());
+            };
+            self.lines.push(clean_line(line));
+            self.partial.clear();
         }
     }
 
@@ -393,7 +354,6 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::thread;
     use tempfile::TempDir;
 
     struct Sandbox {
@@ -431,15 +391,21 @@ mod tests {
         }
     }
 
-    fn tick_until(runner: &mut Runner, condition: impl Fn(&Runner) -> bool) {
+    fn tick_until(runner: &mut Runner, condition: impl Fn(&Runner) -> bool) -> News {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut look = Look::start(runner.config, runner.store);
+        let mut news = News::load(runner.config, runner.store);
         while !condition(runner) {
             assert!(Instant::now() < deadline, "timed out");
-            look.tick();
-            runner.tick(&look);
+            news.tick();
+            runner.tick(&mut news);
             thread::sleep(Duration::from_millis(5));
         }
+        news
+    }
+
+    fn changes(runner: &Runner, news: &News) -> Vec<String> {
+        let changes = runner.jobs[0].changes(news).map(|i| &news.items[i].change);
+        changes.map(|change| format!("{} {}", change.name, change.versions())).collect()
     }
 
     #[test]
@@ -462,13 +428,29 @@ mod tests {
         let list = sandbox.dir.path().join("list");
         fs::write(&list, "jq 1\n").unwrap();
         let mut runner = sandbox.runner(config);
-        Look::start(runner.config, runner.store).wait();
+        News::load(runner.config, runner.store).wait();
         fs::write(&list, "jq 2\n").unwrap();
-        tick_until(&mut runner, Runner::is_done);
-        let changes: Vec<_> = runner.jobs[0].changes.iter().map(Change::versions).collect();
-        assert_eq!(changes, ["2 → 3"]);
+        let news = tick_until(&mut runner, Runner::is_done);
+        assert_eq!(changes(&runner, &news), ["jq 2 → 3"]);
         let all: Vec<_> = runner.store.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
+    }
+
+    #[test]
+    fn a_step_keeps_its_changes_when_another_look_records_them_first() {
+        let sandbox = Sandbox::new();
+        let list = sandbox.dir.path().join("list");
+        fs::write(&list, "jq 1\n").unwrap();
+        let mut runner = sandbox.runner(
+            "[tool]\nversions = 'cat $D/list'\n\
+             update = 'echo jq 2 >$D/list; until [ -e $D/go ]; do sleep 0.01; done'",
+        );
+        tick_until(&mut runner, |_| sandbox.read("list") == "jq 2");
+        News::load(runner.config, runner.store).wait();
+        assert_eq!(runner.store.history().len(), 1);
+        fs::write(sandbox.dir.path().join("go"), "").unwrap();
+        let news = tick_until(&mut runner, Runner::is_done);
+        assert_eq!(changes(&runner, &news), ["jq 1 → 2"]);
     }
 
     #[test]
@@ -483,10 +465,26 @@ mod tests {
         tick_until(&mut runner, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Failed);
         runner.retry(0);
-        tick_until(&mut runner, Runner::is_done);
+        let news = tick_until(&mut runner, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Passed);
-        let changes: Vec<_> = runner.changes().map(|c| c.name.as_str()).collect();
-        assert_eq!(changes, ["jq", "fd"]);
+        assert_eq!(changes(&runner, &news), ["jq 1 → 2", "fd 1 → 2"]);
+    }
+
+    #[test]
+    fn a_check_runs_again_after_a_step_run_again_while_it_ran() {
+        let sandbox = Sandbox::new();
+        let mut runner = sandbox.runner(
+            "[settings]\ncheck = 'echo check >>$D/order; until [ -e $D/go ]; do sleep 0.01; done'\n\
+             [tool]\nupdate = 'echo tool >>$D/order'",
+        );
+        tick_until(&mut runner, |_| sandbox.read("order") == "tool\ncheck");
+        runner.retry(0);
+        tick_until(&mut runner, |runner| {
+            sandbox.read("order") == "tool\ncheck\ntool" && runner.jobs[0].state.is_over()
+        });
+        fs::write(sandbox.dir.path().join("go"), "").unwrap();
+        tick_until(&mut runner, Runner::is_done);
+        assert_eq!(sandbox.read("order"), "tool\ncheck\ntool\ncheck");
     }
 
     #[test]
