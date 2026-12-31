@@ -77,7 +77,7 @@ fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
 }
 
 fn from_clone(clone: &Path, change: &Change) -> Result<Notes> {
-    let git = |args: &[&str]| shell::capture(versions::git(clone).args(args));
+    let git = |args: &[&str]| shell::git(clone, args);
     let new = change.new.as_deref().unwrap_or("HEAD");
     let text = match &change.old {
         Some(old) => git(&["log", "--format=%s", &format!("{old}..{new}")])?,

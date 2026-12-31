@@ -1,8 +1,7 @@
 //! What a tool has installed, from its own listing or its git clones.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::thread;
 
 use anyhow::{Context, Result};
@@ -44,17 +43,11 @@ fn read(tool: &Tool) -> Result<Versions> {
     }
     for clone in clones(tool)? {
         let name = clone.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let head = shell::capture(git(&clone).args(["rev-parse", "HEAD"]))
+        let head = shell::git(&clone, &["rev-parse", "HEAD"])
             .with_context(|| format!("in {}", clone.display()))?;
         versions.insert(name, head.trim().to_string());
     }
     Ok(versions)
-}
-
-pub fn git(dir: &Path) -> Command {
-    let mut git = Command::new("git");
-    git.arg("-C").arg(dir).env("GIT_TERMINAL_PROMPT", "0");
-    git
 }
 
 /// How many commits a clone moved forward by.
@@ -64,8 +57,7 @@ pub fn count_commits(tool: &Tool, change: &Change) -> Option<usize> {
         return None;
     }
     let range = format!("{old}..{new}");
-    let count =
-        shell::capture(git(&clone(tool, &change.name)?).args(["rev-list", "--count", &range]));
+    let count = shell::git(&clone(tool, &change.name)?, &["rev-list", "--count", &range]);
     count.ok()?.trim().parse().ok().filter(|&count| count > 0)
 }
 

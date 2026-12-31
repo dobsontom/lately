@@ -1,6 +1,9 @@
 //! Running the config's commands.
 
+use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 
@@ -16,19 +19,38 @@ pub fn shell(command: &str) -> Command {
 
 /// What a command prints, or what it complained of where it fails.
 pub fn capture(command: &mut Command) -> Result<String> {
+    answer(command, "")
+}
+
+/// The same for a command that is sent something to read.
+pub fn answer(command: &mut Command, input: &str) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = command
-        .stdin(Stdio::null())
-        .output()
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .with_context(|| format!("could not run {program}"))?;
+    let mut stdin = child.stdin.take().expect("piped");
+    // Sent while its output is read, since a command can stop reading until what
+    // it has printed is taken.
+    let output = thread::scope(|scope| {
+        scope.spawn(move || stdin.write_all(input.as_bytes()));
+        child.wait_with_output()
+    })?;
+    let printed = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let complaint = String::from_utf8_lossy(&output.stderr);
-        match complaint.trim() {
-            "" => bail!("{program}: {}", output.status),
-            complaint => bail!("{complaint}"),
+        match [complaint.trim(), printed.trim()].into_iter().find(|text| !text.is_empty()) {
+            Some(complaint) => bail!("{complaint}"),
+            None => bail!("{program}: {}", output.status),
         }
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(printed.into_owned())
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    capture(Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0"))
 }
 
 /// Puts a package's name in a command or an address. The name comes from what a
@@ -50,19 +72,14 @@ pub fn is_installed(command: &str) -> bool {
     if program.contains(['=', '$', '(', '\'', '"', '`', ';', '|', '&', '{']) {
         return true;
     }
-    Command::new("sh")
-        .args(["-c", "command -v -- \"$1\"", "sh", &paths::expand(program)])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    succeeds(shell("command -v -- \"$1\"").args(["sh", &paths::expand(program)]))
 }
 
 pub fn passes(test: &str) -> bool {
-    shell(test)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    succeeds(&mut shell(test))
+}
+
+fn succeeds(command: &mut Command) -> bool {
+    let status = command.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    status.is_ok_and(|status| status.success())
 }

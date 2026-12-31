@@ -1,5 +1,6 @@
 //! Reading a project's releases, files, and commits from GitHub.
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -85,11 +86,7 @@ impl Repo {
 
     /// Through git, which GitHub does not count against an hourly limit.
     pub fn tags(&self) -> Result<Vec<String>> {
-        let refs = shell::capture(
-            Command::new("git")
-                .args(["ls-remote", "--tags", "--refs", &self.url()])
-                .env("GIT_TERMINAL_PROMPT", "0"),
-        )?;
+        let refs = shell::git(Path::new("."), &["ls-remote", "--tags", "--refs", &self.url()])?;
         Ok(refs.lines().filter_map(|line| Some(line.split_once("refs/tags/")?.1.into())).collect())
     }
 

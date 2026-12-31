@@ -2,16 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::history::Change;
 use crate::notes::Notes;
-use crate::{paths, shell, versions};
+use crate::{paths, shell};
 
 const MAX_CONFIG: usize = 80_000;
 
@@ -52,23 +50,9 @@ pub fn explain(config: &Config, change: &Change, notes: &Notes) -> Result<String
         change.versions(),
         notes.text
     );
-    let mut child = shell::shell(command)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("could not run `{command}`"))?;
-    let mut stdin = child.stdin.take().context("it takes no input")?;
-    let sent = stdin.write_all(prompt.as_bytes());
-    drop(stdin);
-    let output = child.wait_with_output()?;
-    let printed = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
-    let (answer, complaint) = (printed(&output.stdout), printed(&output.stderr));
-    if !output.status.success() {
-        bail!("`{command}` failed: {complaint} {answer}");
-    }
-    sent.context("could not send it the notes")?;
-    Ok(answer)
+    let answer = shell::answer(&mut shell::shell(command), &prompt)
+        .with_context(|| format!("`{command}` failed"))?;
+    Ok(answer.trim().to_string())
 }
 
 /// What a package is likely to go by in a config: `kit` for `@scope/kit`, and
@@ -82,13 +66,13 @@ fn word(package: &str) -> &str {
 /// name it. Untracked files are left out, since that is where secrets are, and
 /// so is Markdown, which is prose.
 fn mentioning(folder: &Path, word: &str) -> Result<String> {
-    let git = |args: &[&str]| shell::capture(versions::git(folder).args(args));
-    let tracked = git(&["ls-files", "--", ".", ":!*.md"])
+    let tracked = shell::git(folder, &["ls-files", "--", ".", ":!*.md"])
         .with_context(|| format!("{} has to be in a git repo", folder.display()))?;
     let is_named = |part: &str| part.trim_start_matches('.').split('.').next() == Some(word);
     let own = tracked.lines().filter(|file| file.split('/').any(is_named));
     // git grep fails where nothing matches.
-    let naming = git(&["grep", "-lwIF", "-e", word, "--", ".", ":!*.md"]).unwrap_or_default();
+    let naming = ["grep", "-lwIF", "-e", word, "--", ".", ":!*.md"];
+    let naming = shell::git(folder, &naming).unwrap_or_default();
     let mut added = BTreeSet::new();
     let mut text = String::new();
     for file in own.chain(naming.lines()).filter(|file| added.insert(*file)) {
@@ -118,9 +102,9 @@ mod tests {
         ] {
             fs::write(folder.join(file), text).unwrap();
         }
-        let git = |args: &[&str]| shell::capture(versions::git(folder).args(args)).unwrap();
-        git(&["init", "-q"]);
-        git(&["add", "nvim/init.lua", "zshrc", "tmux.conf", "README.md"]);
+        shell::git(folder, &["init", "-q"]).unwrap();
+        let tracked = ["add", "nvim/init.lua", "zshrc", "tmux.conf", "README.md"];
+        shell::git(folder, &tracked).unwrap();
 
         let config = format!(
             "[settings]\nexplain = 'cat'\nconfig = '{}'\n\
@@ -144,5 +128,10 @@ mod tests {
         for left_out in ["mouse on", "I like nvim", "hunter2"] {
             assert!(!sent.contains(left_out), "{left_out} was sent");
         }
+
+        // More than a pipe holds, to a command that answers as it reads.
+        let notes = Notes { text: "long ".repeat(50_000), url: String::new() };
+        let sent = explain(&Config::parse(&config).unwrap(), &change, &notes).unwrap();
+        assert!(sent.contains(&notes.text));
     }
 }
