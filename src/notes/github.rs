@@ -53,6 +53,8 @@ impl Repo {
     /// else the first to be mentioned.
     pub fn mentioned_in(text: &str, package: &str) -> Option<Repo> {
         let plain = |name: &str| name.to_lowercase().replace(['-', '_', '.'], "");
+        // A package URL, the standard way to name a package from anywhere.
+        let text = text.replace("pkg:github/", "https://github.com/");
         let repos: Vec<Repo> = text.split("github.com").skip(1).filter_map(Repo::parse).collect();
         let named = repos.iter().find(|repo| plain(repo.name()) == plain(package));
         named.or(repos.first()).cloned()
@@ -198,6 +200,7 @@ mod tests {
         assert_eq!(find(pypi, "dbt-mcp").unwrap(), "dbt-labs/dbt_mcp");
         assert_eq!(find("git@github.com:sharkdp/fd.git", "fd-find").unwrap(), "sharkdp/fd");
         assert_eq!(find("https://github.com/sponsors/sharkdp https://zsh.org", "zsh"), None);
+        assert_eq!(find("pkg:github/mvdan/sh@v3.13.1", "shfmt").unwrap(), "mvdan/sh");
         let gdb = r#"{"homepage":"https://www.gnu.org/software/gdb/","resolves":[{"type":"defect",
             "id":"https://github.com/Homebrew/homebrew-core/issues/224294"}]}"#;
         assert_eq!(find(gdb, "gdb"), None);
