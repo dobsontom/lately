@@ -114,7 +114,7 @@ impl Config {
         for (i, tool) in config.tools.iter().enumerate() {
             let is_plain = |c: char| c.is_alphanumeric() || "-_.".contains(c);
             if !tool.name.chars().all(is_plain) {
-                bail!("[{}] has to be letters, numbers, dashes, or dots", tool.name);
+                bail!("[{}] has to be letters, numbers, dashes, underscores, or dots", tool.name);
             }
             if !tool.is_followed() && tool.update.is_none() {
                 bail!("[{}] needs `versions`, `clones`, or `update`", tool.name);
