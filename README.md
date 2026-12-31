@@ -1,29 +1,26 @@
 # lately
 
-See what changed in the tools you've installed, and whether it matters to you.
+Update your tools, and see what changed and whether it matters to you.
 
-Lately follows the tools on your machine, whichever package manager they came from. It shows what
-has changed since you last looked, with the release notes alongside and breaking changes marked.
+Lately runs all your updates at once, whichever package manager they're for:
+
+![An update part-way through, with two steps finished, one waiting, and the log of the one running](assets/update.png)
+
+Then it shows you what changed, with the release notes alongside and breaking changes marked:
 
 ![A list of changed tools by date, beside what bat's new release means for the user's config and its release notes](assets/changes.png)
 
-It can run your updates too:
-
-```console
-$ lately update
-! neovim  0.12.7 → 0.13.0   breaking change
-  jq      1.8.1 → 1.8.2
-  ruff    0.15.0 → 0.15.1
-✓ 3 updated · 2.0s · lately for details
-```
-
 ## Features
 
-- Follows anything that can list its versions, and folders of Git clones, such as plugins. It sees
-  every change, whether you made it, another program did, or the tool updated itself.
+- Updates anything that a command can: package managers, plugins, or your own scripts. Adding one
+  takes a few lines of config.
+- Runs updates side by side, in the order you need. You can cancel one or run it again while the
+  others carry on.
+- Picks out the warnings from each update, and can check that things still work afterwards. If
+  something broke, it lists what has changed since the check last passed.
+- Sees changes made outside it too, whether by you, another program, or a tool updating itself.
 - Finds the release notes for every version in between, from the project's GitHub releases, its
   changelog, or its commits.
-- Runs updates side by side, in the order you need, and can check that things still work afterwards.
 - Can ask a language model what in the notes affects your own config.
 
 ## Installation
@@ -50,7 +47,15 @@ The first run writes a config to start from, and records what you have. Changes 
 second. You can start an update from `lately` too, in full or one step at a time. Press `?` for the
 keys.
 
-![An update part-way through, with two steps finished, one waiting, and the log of the one running](assets/update.png)
+An update leaves a summary behind when you close it:
+
+```console
+$ lately update
+! neovim  0.12.7 → 0.13.0   breaking change
+  jq      1.8.1 → 1.8.2
+  ruff    0.15.0 → 0.15.1
+✓ 3 updated · 2.0s · lately for details
+```
 
 Without a terminal, `lately` prints the changes you haven't read, and `lately NAME` prints the
 release notes for the last change to that package. `lately update` exits with 1 if anything failed.

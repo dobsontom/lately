@@ -1,4 +1,4 @@
-//! See what changed in the tools you've installed, and whether it matters to you.
+//! Update your tools, and see what changed and whether it matters to you.
 
 mod config;
 mod explain;
@@ -31,7 +31,7 @@ use history::Store;
 use news::{Item, News};
 use runner::Runner;
 
-/// See what changed in the tools you've installed, and whether it matters to you.
+/// Update your tools, and see what changed and whether it matters to you.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
