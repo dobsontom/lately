@@ -1,0 +1,79 @@
+[priorities]
+whitespace = 0
+eof = 1
+format = 2
+check = 3
+
+[[repos]]
+repo = "builtin"
+
+[[repos.hooks]]
+id = "trailing-whitespace"
+priority = "whitespace"
+args = ["--markdown-linebreak-ext=md"]
+
+[[repos.hooks]]
+id = "end-of-file-fixer"
+priority = "eof"
+
+[[repos.hooks]]
+id = "check-added-large-files"
+priority = "check"
+
+[[repos.hooks]]
+id = "check-case-conflict"
+priority = "check"
+
+[[repos.hooks]]
+id = "check-merge-conflict"
+priority = "check"
+
+[[repos.hooks]]
+id = "check-toml"
+priority = "check"
+
+[[repos.hooks]]
+id = "check-yaml"
+priority = "check"
+
+[[repos.hooks]]
+id = "detect-private-key"
+priority = "check"
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "cargo-fmt"
+priority = "format"
+name = "cargo fmt"
+language = "system"
+entry = "cargo fmt"
+types = ["rust"]
+pass_filenames = false
+
+[[repos.hooks]]
+id = "oxfmt"
+priority = "format"
+name = "oxfmt"
+language = "system"
+entry = "oxfmt"
+types_or = ["markdown", "yaml", "json"]
+
+[[repos.hooks]]
+id = "cargo-clippy"
+priority = "check"
+name = "cargo clippy"
+language = "system"
+entry = "cargo clippy --all-targets --locked -- -D warnings"
+files = '(\.rs|\.toml|Cargo\.lock)$'
+pass_filenames = false
+
+[[repos.hooks]]
+id = "cargo-test"
+priority = "check"
+name = "cargo test"
+language = "system"
+entry = "cargo test --locked --quiet"
+files = '(\.rs|\.toml|Cargo\.lock)$'
+pass_filenames = false
