@@ -161,8 +161,8 @@ impl News {
     /// Takes in what has arrived, and starts on more.
     pub fn tick(&mut self) {
         self.end_looks(JoinHandle::is_finished);
-        // Those kept from last time need no room.
         let mut unasked: Vec<usize> = self.ahead().collect();
+        // Those kept from last time need no room.
         unasked.retain(|&i| !self.has_kept(i));
         let fetching = self.items.iter().filter(|item| item.notes.is_waiting()).count();
         for i in unasked.into_iter().take(AT_ONCE.saturating_sub(fetching)) {

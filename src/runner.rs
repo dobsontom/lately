@@ -554,17 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
-        let sandbox = Sandbox::new();
-        let (mut runner, mut news) = sandbox.runner(
-            "[settings]\nhide = 'kernel'\n\
-             [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
-        );
-        tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
-    }
-
-    #[test]
     fn why_a_listing_failed_is_added_below_the_log() {
         let sandbox = Sandbox::new();
         let (mut runner, mut news) = sandbox.runner(
@@ -576,6 +565,17 @@ mod tests {
         let warning = "warning: could not tell what changed in tool: no list";
         assert_eq!(lines, &["unfinished", warning, "try again"]);
         assert_eq!(runner.jobs[0].notices, [warning]);
+    }
+
+    #[test]
+    fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.runner(
+            "[settings]\nhide = 'kernel'\n\
+             [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
+        );
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
     }
 
     #[test]

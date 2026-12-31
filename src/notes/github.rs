@@ -1,5 +1,6 @@
 //! Reading a project's releases, files, and commits from GitHub.
 
+use std::env;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -150,7 +151,7 @@ fn agent() -> &'static Agent {
 fn token() -> Option<&'static str> {
     static TOKEN: OnceLock<Option<String>> = OnceLock::new();
     let find = || {
-        let set = |name| std::env::var(name).ok().filter(|token| !token.is_empty());
+        let set = |name| env::var(name).ok().filter(|token| !token.is_empty());
         set("GITHUB_TOKEN")
             .or_else(|| set("GH_TOKEN"))
             .or_else(|| shell::capture(Command::new("gh").args(["auth", "token"])).ok())

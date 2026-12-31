@@ -40,6 +40,11 @@ impl Version {
     }
 }
 
+/// A tag's text before its version, which tells apart the packages of one repo.
+pub fn prefix(tag: &str) -> &str {
+    &tag[..start(tag)]
+}
+
 /// Where the version starts: at the first number a dot follows, since a name
 /// before it can have digits of its own, or else at the first number.
 fn start(text: &str) -> usize {
@@ -48,11 +53,6 @@ fn start(text: &str) -> usize {
     let dotted = before_dots.find(|before| before.ends_with(is_digit));
     let dotted = dotted.map(|before| before.trim_end_matches(is_digit).len());
     dotted.or_else(|| text.find(is_digit)).unwrap_or(text.len())
-}
-
-/// A tag's text before its version, which tells apart the packages of one repo.
-pub fn prefix(tag: &str) -> &str {
-    &tag[..start(tag)]
 }
 
 #[cfg(test)]

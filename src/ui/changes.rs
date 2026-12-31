@@ -44,6 +44,11 @@ impl ChangesView {
         ChangesView { filter, ..ChangesView::default() }
     }
 
+    fn selected(&self, news: &News) -> Option<usize> {
+        let shown = self.shown(news);
+        self.selected.filter(|i| shown.contains(i)).or(shown.first().copied())
+    }
+
     /// Newest first.
     fn shown(&self, news: &News) -> Vec<usize> {
         let filter = self.filter.to_lowercase();
@@ -51,11 +56,6 @@ impl ChangesView {
             change.name.to_lowercase().contains(&filter) || change.tool.to_lowercase() == filter
         };
         (0..news.items.len()).rev().filter(|&i| matches(&news.items[i].change)).collect()
-    }
-
-    fn selected(&self, news: &News) -> Option<usize> {
-        let shown = self.shown(news);
-        self.selected.filter(|i| shown.contains(i)).or(shown.first().copied())
     }
 
     pub fn tick(&mut self, news: &mut News) {
@@ -262,12 +262,11 @@ fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     use super::*;
     use crate::config::Config;
     use crate::history::Store;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     fn drawn(view: &mut ChangesView, news: &News) -> String {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();

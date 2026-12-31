@@ -147,10 +147,9 @@ pub fn spinner() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-
-    use super::*;
 
     #[test]
     fn j_and_k_scroll_the_text_only_from_inside_it() {

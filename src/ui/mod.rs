@@ -5,6 +5,7 @@ mod markdown;
 mod run;
 mod widgets;
 
+use std::io;
 use std::mem;
 use std::time::Duration;
 
@@ -89,12 +90,13 @@ pub struct App {
 impl App {
     /// Shows the changes, or an update that is under way.
     pub fn new(news: News, runner: Runner, filter: String) -> App {
+        let view = if runner.is_done() { View::Changes } else { View::Run };
         App {
             news,
-            view: if runner.is_done() { View::Changes } else { View::Run },
-            has_read: false,
             changes: ChangesView::new(filter),
             run: RunView::new(runner),
+            view,
+            has_read: false,
             is_used: false,
             prompt: Prompt::None,
             quit: Quit::No,
@@ -116,7 +118,7 @@ impl App {
         Ok(runner.passed())
     }
 
-    fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
+    fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         loop {
             self.tick();
             let runner = &self.run.runner;
@@ -283,6 +285,19 @@ impl App {
         Line::from(vec![tab(View::Run, "Update"), " ".into(), tab(View::Changes, "Changes")])
     }
 
+    fn draw_help(&self, frame: &mut Frame, area: Rect) {
+        let lines: Vec<Line> = self
+            .keys()
+            .map(|(key, does)| Line::from(vec![format!("{key:<8}").cyan(), (*does).into()]))
+            .collect();
+        frame.render_widget(Paragraph::new(lines).block(pane("keys")), area);
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &'static Hint> {
+        let run = if self.has_updates() { RUN_HELP } else { &[] };
+        run.iter().chain(HELP)
+    }
+
     fn draw_welcome(&self, frame: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
         if !self.news.is_looking() {
@@ -295,19 +310,6 @@ impl App {
             lines.push("its release notes, however it was updated.".into());
         }
         frame.render_widget(Paragraph::new(lines).block(pane("changes")), area);
-    }
-
-    fn keys(&self) -> impl Iterator<Item = &'static Hint> {
-        let run = if self.has_updates() { RUN_HELP } else { &[] };
-        run.iter().chain(HELP)
-    }
-
-    fn draw_help(&self, frame: &mut Frame, area: Rect) {
-        let lines: Vec<Line> = self
-            .keys()
-            .map(|(key, does)| Line::from(vec![format!("{key:<8}").cyan(), (*does).into()]))
-            .collect();
-        frame.render_widget(Paragraph::new(lines).block(pane("keys")), area);
     }
 
     fn footer(&self, width: usize) -> Line<'static> {
