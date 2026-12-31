@@ -7,12 +7,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, HighlightSpacing, List, ListItem, Padding, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, HighlightSpacing, List, Padding, Paragraph, Wrap};
 
 /// The width below which two panes go one above the other.
-const SIDE_BY_SIDE: u16 = 84;
+pub const SIDE_BY_SIDE: u16 = 84;
 
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
@@ -83,11 +81,8 @@ impl TextPane {
         let height = u16::try_from(text.line_count(inner.width)).unwrap_or(u16::MAX);
         self.height = inner.height;
         self.max = height.saturating_sub(inner.height);
-        self.at = match self.scroll {
-            Some(scroll) => scroll.min(self.max),
-            None if from_end => self.max,
-            None => 0,
-        };
+        let start = if from_end { self.max } else { 0 };
+        self.at = self.scroll.unwrap_or(start).min(self.max);
         frame.render_widget(text.block(block).scroll((self.at, 0)), area);
     }
 }
@@ -102,7 +97,7 @@ pub fn pane(title: &str) -> Block<'static> {
 
 /// Rows to select from. The selected one's bar reaches both borders, so the
 /// space inside them is part of each row and not the pane's padding.
-pub fn list(title: &str, rows: Vec<ListItem<'static>>, highlight: Option<Color>) -> List<'static> {
+pub fn list(title: &str, rows: Vec<Line<'static>>, highlight: Option<Color>) -> List<'static> {
     let selected = match highlight {
         Some(colour) => Style::new().bg(colour),
         // Without the row's own colours, which reversing makes into blocks.

@@ -46,7 +46,7 @@ impl Change {
     }
 }
 
-fn short(version: &str) -> &str {
+pub fn short(version: &str) -> &str {
     if version.len() >= 40 && versions::is_commit(version) { &version[..7] } else { version }
 }
 

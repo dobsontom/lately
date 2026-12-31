@@ -4,13 +4,14 @@ mod changes;
 mod run;
 mod widgets;
 
+use std::mem;
 use std::time::Duration;
 
 use anyhow::Result;
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
@@ -19,7 +20,7 @@ use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
 use run::RunView;
-use widgets::{Hint, pane, spinner};
+use widgets::{Hint, SIDE_BY_SIDE, pane, spinner};
 
 const TICK: Duration = Duration::from_millis(80);
 /// Shorter, since each step waits for a tick to see that the last one ended.
@@ -51,10 +52,20 @@ enum View {
     Changes,
 }
 
+/// What the footer says in place of the keys, and so what the next key answers.
+#[derive(Default, PartialEq)]
+enum Prompt {
+    #[default]
+    None,
+    Message(String),
+    Help,
+    Filter,
+    Quit,
+}
+
 #[derive(PartialEq)]
 enum Quit {
     No,
-    Asked,
     /// Cancelling what can be, and waiting for the rest.
     Stopping,
     Now,
@@ -65,12 +76,11 @@ pub struct App {
     changes: ChangesView,
     run: Option<RunView>,
     view: View,
-    message: String,
     has_read: bool,
     /// Whether a key has been pressed. Until then, an update with nothing to read
     /// closes by itself.
     is_used: bool,
-    help: bool,
+    prompt: Prompt,
     quit: Quit,
 }
 
@@ -80,12 +90,11 @@ impl App {
         App {
             news,
             view: if runner.is_some() { View::Run } else { View::Changes },
-            has_read: runner.is_none() && filter.is_empty(),
+            has_read: false,
             changes: ChangesView::new(filter),
             run: runner.map(RunView::new),
-            message: String::new(),
             is_used: false,
-            help: false,
+            prompt: Prompt::None,
             quit: Quit::No,
         }
     }
@@ -110,6 +119,9 @@ impl App {
             let is_over = self.run.as_ref().is_none_or(|run| run.runner.is_done());
             let is_quiet =
                 self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner, &self.news));
+            if is_over && self.prompt == Prompt::Quit {
+                self.prompt = Prompt::None;
+            }
             if self.quit == Quit::Now
                 || (self.quit == Quit::Stopping && is_over)
                 || (is_quiet && !self.is_used)
@@ -131,6 +143,7 @@ impl App {
     fn tick(&mut self) {
         if self.view == View::Changes {
             self.changes.tick(&mut self.news);
+            self.has_read |= self.changes.filter.is_empty();
         }
         self.news.tick();
         if let Some(run) = &mut self.run {
@@ -142,44 +155,44 @@ impl App {
 
     fn press(&mut self, key: KeyEvent) {
         self.is_used = true;
-        self.message.clear();
-        if self.changes.is_typing && !is_ctrl_c(key) {
-            return self.changes.type_in(key.code);
+        let is_ctrl_c =
+            key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        let prompt = mem::take(&mut self.prompt);
+        let is_typing = prompt == Prompt::Filter;
+        match prompt {
+            _ if is_ctrl_c || (key.code == KeyCode::Char('q') && !is_typing) => {
+                self.ask_to_quit(prompt == Prompt::Quit);
+            }
+            Prompt::Filter if self.changes.type_in(key) => self.prompt = Prompt::Filter,
+            Prompt::Filter | Prompt::Help | Prompt::Quit => {}
+            Prompt::None | Prompt::Message(_) => {
+                if let Err(message) = self.act_on(key) {
+                    self.prompt = Prompt::Message(message);
+                }
+            }
         }
-        if is_ctrl_c(key) || key.code == KeyCode::Char('q') {
-            return self.ask_to_quit();
-        }
-        if self.quit == Quit::Asked {
-            self.quit = Quit::No;
-            return;
-        }
-        if self.help {
-            self.help = false;
-            return;
-        }
-        self.message = self.act_on(key).err().unwrap_or_default();
     }
 
     /// An error is for the user to read.
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
-        match (key.code, self.view) {
-            (KeyCode::Char('?'), _) => self.help = true,
-            (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
-            (KeyCode::Tab | KeyCode::BackTab, View::Changes) => self.show(View::Run),
-            (KeyCode::Esc, View::Changes) if self.changes.filter.is_empty() => {
-                self.show(View::Run);
+        match (key.code, self.run.as_mut().filter(|_| self.view == View::Run)) {
+            (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
+            (KeyCode::Tab | KeyCode::BackTab, Some(_)) => self.show(View::Changes),
+            (KeyCode::Enter, Some(run)) => {
+                let change = run.change_to_open(&self.news).ok_or("nothing has changed here")?;
+                self.changes.filter.clear();
+                self.changes.selected = Some(change);
+                self.show(View::Changes);
             }
-            (KeyCode::Esc, View::Changes) => self.changes.clear_filter(),
-            (_, View::Changes) => return self.changes.press(key, &mut self.news),
-            (_, View::Run) => {
-                if let Some(run) = &mut self.run
-                    && let Some(change) = run.press(key, &self.news)?
-                {
-                    self.changes.clear_filter();
-                    self.changes.selected = Some(change);
-                    self.show(View::Changes);
-                }
+            (KeyCode::Char('r' | 'R'), Some(_)) if self.quit == Quit::Stopping => {
+                return Err("stopping, so nothing more is started".into());
             }
+            (_, Some(run)) => return run.press(key),
+            (KeyCode::Tab | KeyCode::BackTab, None) => self.show(View::Run),
+            (KeyCode::Esc, None) if self.changes.filter.is_empty() => self.show(View::Run),
+            (KeyCode::Esc, None) => self.changes.filter.clear(),
+            (KeyCode::Char('/'), None) => self.prompt = Prompt::Filter,
+            (_, None) => return self.changes.press(key, &mut self.news),
         }
         Ok(())
     }
@@ -187,27 +200,26 @@ impl App {
     fn show(&mut self, view: View) {
         if self.run.is_some() {
             self.view = view;
-            self.has_read |= view == View::Changes;
         }
     }
 
-    fn ask_to_quit(&mut self) {
+    fn ask_to_quit(&mut self, is_asked: bool) {
         let runner = self.run.as_mut().map(|run| &mut run.runner);
-        self.quit = match (&self.quit, runner.filter(|runner| !runner.is_done())) {
-            (Quit::No, Some(_)) => Quit::Asked,
-            (Quit::Asked, Some(runner)) => {
+        match runner.filter(|runner| !runner.is_done()) {
+            Some(runner) if is_asked => {
                 runner.cancel_all();
-                Quit::Stopping
+                self.quit = Quit::Stopping;
             }
-            _ => Quit::Now,
-        };
+            Some(_) if self.quit == Quit::No => self.prompt = Prompt::Quit,
+            _ => self.quit = Quit::Now,
+        }
     }
 
     // === Drawing ===
 
     fn draw(&mut self, frame: &mut Frame) {
-        let width = self.news.config.settings.width.unwrap_or(160);
-        let area = Rect::new(0, 0, width, self.height()).intersection(frame.area());
+        let width = self.news.config.settings.width.unwrap_or(160).min(frame.area().width);
+        let area = Rect::new(0, 0, width, self.height(width)).intersection(frame.area());
         let [header, body, footer] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
                 .areas(area);
@@ -216,7 +228,7 @@ impl App {
             frame.render_widget(self.tabs().right_aligned(), header);
         }
         match (&mut self.run, self.view) {
-            _ if self.help => self.draw_help(frame, body),
+            _ if self.prompt == Prompt::Help => self.draw_help(frame, body),
             (Some(run), View::Run) => run.draw(frame, body, &self.news),
             _ if self.news.items.is_empty() => self.draw_welcome(frame, body),
             _ => self.changes.draw(frame, body, &self.news),
@@ -224,11 +236,11 @@ impl App {
         frame.render_widget(self.footer(usize::from(footer.width)), footer);
     }
 
-    fn height(&self) -> u16 {
+    fn height(&self, width: u16) -> u16 {
         let most = self.news.config.settings.height.unwrap_or(50);
         let lines = match (&self.run, self.view) {
-            _ if self.help => RUN_HELP.len() + HELP.len(),
-            (Some(run), View::Run) => run.height(&self.news),
+            _ if self.prompt == Prompt::Help => self.keys().count(),
+            (Some(run), View::Run) if width >= SIDE_BY_SIDE => run.height(&self.news, width),
             _ => return most,
         };
         u16::try_from(lines + 4).unwrap_or(u16::MAX).min(most)
@@ -279,40 +291,36 @@ impl App {
         frame.render_widget(Paragraph::new(lines).block(pane("changes")), area);
     }
 
-    fn draw_help(&self, frame: &mut Frame, area: Rect) {
+    fn keys(&self) -> impl Iterator<Item = &'static Hint> {
         let run = if self.run.is_some() { RUN_HELP } else { &[] };
-        let lines: Vec<Line> = run
-            .iter()
-            .chain(HELP)
+        run.iter().chain(HELP)
+    }
+
+    fn draw_help(&self, frame: &mut Frame, area: Rect) {
+        let lines: Vec<Line> = self
+            .keys()
             .map(|(key, does)| Line::from(vec![format!("{key:<8}").cyan(), (*does).into()]))
             .collect();
         frame.render_widget(Paragraph::new(lines).block(pane("keys")), area);
     }
 
     fn footer(&self, width: usize) -> Line<'static> {
-        match self.quit {
-            Quit::Asked => {
+        match &self.prompt {
+            Prompt::None => {}
+            Prompt::Message(message) => return format!(" {message}").yellow().into(),
+            Prompt::Help => return " any key goes back".dim().into(),
+            Prompt::Filter => return format!(" /{}▏", self.changes.filter).into(),
+            Prompt::Quit => {
                 return " still running: q again cancels what is left, any other key carries on"
                     .yellow()
                     .into();
             }
-            Quit::Stopping => {
-                let jobs = self.run.iter().flat_map(|run| &run.runner.jobs);
-                let running = jobs.filter(|job| job.state == State::Running);
-                let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>();
-                let names = names.join(", ");
-                return format!(" stopping {names}: q again leaves it running").yellow().into();
-            }
-            Quit::No | Quit::Now => {}
         }
-        if self.changes.is_typing {
-            return format!(" /{}▏", self.changes.filter).into();
-        }
-        if !self.message.is_empty() {
-            return format!(" {}", self.message).yellow().into();
-        }
-        if self.help {
-            return " any key goes back".dim().into();
+        if self.quit == Quit::Stopping {
+            let jobs = self.run.iter().flat_map(|run| &run.runner.jobs);
+            let running = jobs.filter(|job| job.state == State::Running);
+            let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>().join(", ");
+            return format!(" stopping {names}: q again leaves it running").yellow().into();
         }
         let mut hints = match (&self.run, self.view) {
             (Some(run), View::Run) => run.hints(&self.news),
@@ -326,19 +334,40 @@ impl App {
     }
 }
 
-fn is_ctrl_c(key: KeyEvent) -> bool {
-    key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
-}
-
 /// As many of the keys as there is room for, with the last two always there.
 fn fit_hints(mut hints: Vec<Hint>, width: usize) -> Line<'static> {
     let line = |hints: &[Hint]| {
         let last = [("?", "all keys"), ("q", "quit")];
-        let spans = hints.iter().chain(&last).flat_map(|(key, does)| {
-            [Span::from(format!(" {key}")).cyan(), format!(" {does} ").dim()]
-        });
+        let spans = hints
+            .iter()
+            .chain(&last)
+            .flat_map(|(key, does)| [format!(" {key}").cyan(), format!(" {does} ").dim()]);
         Line::from_iter(spans)
     };
     while line(&hints).width() > width && hints.pop().is_some() {}
     line(&hints)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::Store;
+
+    #[test]
+    fn a_key_answers_what_the_footer_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store: &Store = Box::leak(Box::new(Store::open(dir.path().into()).unwrap()));
+        let news = News::load(Box::leak(Box::default()), store);
+        let mut app = App::new(news, None, String::new());
+        let mut press = |key: KeyCode| {
+            app.press(KeyEvent::new(key, KeyModifiers::NONE));
+            (app.footer(80).to_string(), app.quit == Quit::Now)
+        };
+        assert_eq!(press(KeyCode::Char('/')), (" /▏".into(), false));
+        assert_eq!(press(KeyCode::Char('q')), (" /q▏".into(), false));
+        press(KeyCode::Enter);
+        assert_eq!(press(KeyCode::Char('?')), (" any key goes back".into(), false));
+        assert_ne!(press(KeyCode::Char('/')).0, " /q▏");
+        assert!(press(KeyCode::Char('q')).1);
+    }
 }

@@ -5,7 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{ListItem, ListState, Paragraph};
+use ratatui::widgets::{ListState, Paragraph};
 
 use super::widgets::{Hint, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
@@ -37,21 +37,15 @@ impl RunView {
         self.selected.checked_sub(1)
     }
 
-    /// Returns a change to show the notes of. An error is for the user to read.
-    pub fn press(&mut self, key: KeyEvent, news: &News) -> Result<Option<usize>, String> {
+    /// An error is for the user to read.
+    pub fn press(&mut self, key: KeyEvent) -> Result<(), String> {
         if self.text.press(key) {
-            return Ok(None);
+            return Ok(());
         }
         let job = self.selected_job().map(|i| (i, &self.runner.jobs[i]));
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),
             (KeyCode::Up | KeyCode::Char('k'), _) => self.select(self.selected.saturating_sub(1)),
-            (KeyCode::Enter, _) => {
-                return self
-                    .change_to_open(news)
-                    .ok_or("nothing has changed here".into())
-                    .map(Some);
-            }
             (KeyCode::Char('x'), Some((_, job)))
                 if job.state == State::Running && !job.tool.can_cancel =>
             {
@@ -68,7 +62,7 @@ impl RunView {
             (KeyCode::Char('R'), _) => self.runner.retry_failed(),
             _ => {}
         }
-        Ok(None)
+        Ok(())
     }
 
     fn select(&mut self, row: usize) {
@@ -77,7 +71,7 @@ impl RunView {
     }
 
     /// The selected step's first breaking change, or else its first.
-    fn change_to_open(&self, news: &News) -> Option<usize> {
+    pub fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
         let changes = jobs.iter().flat_map(|job| job.changes(news));
@@ -125,11 +119,11 @@ impl RunView {
         hints
     }
 
-    /// How many lines it needs, so a short run leaves the rest of the terminal
-    /// as it was.
-    pub fn height(&self, news: &News) -> usize {
+    /// How many lines it needs side by side, so a short run leaves the rest of
+    /// the terminal as it was.
+    pub fn height(&self, news: &News, width: u16) -> usize {
         let steps = self.runner.jobs.len() + 1;
-        self.summary(news, 80).len().max(steps).max(MIN_LINES)
+        self.summary(news, width - LIST_WIDTH).len().max(steps).max(MIN_LINES)
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News) {
@@ -137,7 +131,7 @@ impl RunView {
         self.draw_steps(frame, left, news);
 
         let Some(i) = self.selected_job() else {
-            let lines = self.summary(news, usize::from(right.width).saturating_sub(4));
+            let lines = self.summary(news, right.width);
             return self.text.draw(frame, right, "summary", lines, false);
         };
         let job = &self.runner.jobs[i];
@@ -168,8 +162,7 @@ impl RunView {
     fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let width = usize::from(area.width).saturating_sub(4);
         let changed = self.runner.jobs.iter().flat_map(|job| job.changes(news)).count();
-        let mut rows =
-            vec![ListItem::new(row(" ".into(), "summary", &count(changed), width).bold())];
+        let mut rows = vec![row(" ".into(), "summary", &count(changed), width).bold()];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
                 State::Running if job.cancelled.is_some() => spinner().yellow(),
@@ -182,15 +175,17 @@ impl RunView {
                 (State::Waiting, names) => format!("after {} others", names.len()),
                 _ => format!("{} {}", count(job.changes(news).count()), duration(job.elapsed)),
             };
-            rows.push(ListItem::new(row(icon, &job.tool.name, detail.trim(), width)));
+            rows.push(row(icon, &job.tool.name, detail.trim(), width));
         }
         self.list.select(Some(self.selected));
         let steps = list("steps", rows, news.config.settings.highlight);
         frame.render_stateful_widget(steps, area, &mut self.list);
     }
 
-    fn summary(&self, news: &News, width: usize) -> Vec<Line<'static>> {
-        let lines = report::run_lines(&self.runner, news, FAILURE_LINES, Some(width));
+    /// For a pane this wide.
+    fn summary(&self, news: &News, width: u16) -> Vec<Line<'static>> {
+        let room = usize::from(width).saturating_sub(4);
+        let lines = report::run_lines(&self.runner, news, FAILURE_LINES, Some(room));
         if !lines.is_empty() {
             return lines;
         }
@@ -209,12 +204,12 @@ impl RunView {
             (State::Cancelled, _) => "cancelled before it printed anything".into(),
         };
         let mut lines = vec![status.into()];
-        let changes = || news.items.iter().map(|item| &item.change);
-        let past = || changes().filter(|change| change.tool == job.tool.name);
-        if let Some(last) = past().next_back() {
+        let changes = news.items.iter().map(|item| &item.change);
+        let past = changes.filter(|change| change.tool == job.tool.name);
+        if let Some(last) = past.clone().next_back() {
             let when = format!("last changed {}:", day_name(day(last.time)));
             lines.extend([Line::default(), when.dim().into()]);
-            lines.extend(report::change_lines(past().filter(|change| change.time == last.time)));
+            lines.extend(report::change_lines(past.filter(|change| change.time == last.time)));
         }
         lines
     }

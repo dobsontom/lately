@@ -4,14 +4,14 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::{ListItem, ListState};
+use ratatui::widgets::ListState;
 
 use super::widgets::{Hint, TextPane, list, row, spinner, split};
-use crate::history::Change;
+use crate::history::{Change, short};
 use crate::news::{Item, News};
 use crate::notes::is_breaking;
 use crate::text;
@@ -21,30 +21,21 @@ const LIST_WIDTH: u16 = 44;
 /// list does not fetch everything on the way.
 const REST: Duration = Duration::from_millis(200);
 
+#[derive(Default)]
 pub struct ChangesView {
     /// The change's place in the news, which holds while newer ones arrive. None
     /// for the newest.
     pub selected: Option<usize>,
     /// The change last shown, and since when.
-    open: Option<usize>,
-    opened: Instant,
+    open: Option<(usize, Instant)>,
     list: ListState,
     notes: TextPane,
     pub filter: String,
-    pub is_typing: bool,
 }
 
 impl ChangesView {
     pub fn new(filter: String) -> ChangesView {
-        ChangesView {
-            selected: None,
-            open: None,
-            opened: Instant::now(),
-            list: ListState::default(),
-            notes: TextPane::default(),
-            filter,
-            is_typing: false,
-        }
+        ChangesView { filter, ..ChangesView::default() }
     }
 
     /// Newest first.
@@ -63,13 +54,12 @@ impl ChangesView {
 
     pub fn tick(&mut self, news: &mut News) {
         let selected = self.selected(news);
-        if self.open != selected {
-            self.open = selected;
-            self.opened = Instant::now();
+        if self.open.map(|(i, _)| i) != selected {
+            self.open = selected.map(|i| (i, Instant::now()));
             self.notes.reset();
         }
-        if let Some(i) = selected
-            && (news.has_kept(i) || self.opened.elapsed() >= REST)
+        if let Some((i, since)) = self.open
+            && (news.has_kept(i) || since.elapsed() >= REST)
         {
             news.fetch(i);
         }
@@ -83,7 +73,6 @@ impl ChangesView {
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
-            KeyCode::Char('/') => self.is_typing = true,
             KeyCode::Char('o') => return self.open_in_browser(news),
             KeyCode::Char('e') => return self.explain(news),
             _ => {}
@@ -91,21 +80,23 @@ impl ChangesView {
         Ok(())
     }
 
-    pub fn type_in(&mut self, key: KeyCode) {
-        match key {
-            KeyCode::Enter => self.is_typing = false,
-            KeyCode::Esc => self.clear_filter(),
+    /// Returns whether there is more to type.
+    pub fn type_in(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Enter => return false,
+            KeyCode::Esc => {
+                self.filter.clear();
+                return false;
+            }
             KeyCode::Backspace => {
                 self.filter.pop();
             }
-            KeyCode::Char(c) => self.filter.push(c),
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.filter.push(c);
+            }
             _ => {}
         }
-    }
-
-    pub fn clear_filter(&mut self) {
-        self.is_typing = false;
-        self.filter.clear();
+        true
     }
 
     fn select_by(&mut self, by: isize, news: &News) {
@@ -193,14 +184,14 @@ impl ChangesView {
     fn draw_list(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let selected = self.selected(news);
         let width = usize::from(area.width).saturating_sub(4);
-        let mut rows: Vec<ListItem> = Vec::new();
+        let mut rows = Vec::new();
         let mut last_day = None;
         for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
             let day = text::day(change.time);
             if last_day.replace(day) != Some(day) {
-                rows.push(ListItem::new(text::day_name(day).bold()));
+                rows.push(text::day_name(day).bold().into());
             }
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));
@@ -215,10 +206,12 @@ impl ChangesView {
             };
             let room = width.saturating_sub(change.name.chars().count() + 3);
             let detail = match (change.summary(), &change.new) {
-                (summary, Some(new)) if summary.chars().count() > room => format!("→ {new}"),
+                (summary, Some(new)) if summary.chars().count() > room => {
+                    format!("→ {}", short(new))
+                }
                 (summary, _) => summary,
             };
-            rows.push(ListItem::new(row(icon, &change.name, &detail, width)));
+            rows.push(row(icon, &change.name, &detail, width));
         }
         let title = match self.filter.as_str() {
             "" => "changes".to_string(),
@@ -248,16 +241,15 @@ fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
 /// Release notes with their headings and breaking changes picked out.
 fn notes_lines(text: &str) -> Vec<Line<'static>> {
     text.lines()
-        .map(|line| {
-            let line = without_addresses(line);
-            let heading = line.starts_with('#').then(|| line.trim_start_matches(['#', ' ']));
-            match heading {
-                _ if is_breaking(&line) => {
-                    heading.unwrap_or(&line).to_string().yellow().bold().into()
-                }
-                Some(heading) => heading.to_string().cyan().bold().into(),
+        .map(|raw| {
+            let line = without_addresses(raw);
+            let words = line.trim_start_matches('#').strip_prefix(' ');
+            match words.filter(|_| line.starts_with('#')) {
+                heading if is_breaking(raw) => heading.unwrap_or(&line).to_string().yellow().bold(),
+                Some(heading) => heading.to_string().cyan().bold(),
                 None => line.into(),
             }
+            .into()
         })
         .collect()
 }
@@ -282,7 +274,6 @@ fn without_addresses(line: &str) -> String {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::KeyModifiers;
 
     use super::*;
     use crate::config::Config;
@@ -307,7 +298,7 @@ mod tests {
         install("1.8.1", "10.3.0");
         install("1.8.2", "10.3.0");
         let mut news = News::load(Box::leak(Box::default()), store);
-        let mut view = ChangesView::new(String::new());
+        let mut view = ChangesView::default();
         assert!(drawn(&mut view, &news).contains(" jq 1.8.1 → 1.8.2 · brew "));
 
         view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut news).unwrap();
