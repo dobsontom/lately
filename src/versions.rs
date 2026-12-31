@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::thread;
 
 use anyhow::{Context, Result};
 
@@ -13,30 +12,12 @@ use crate::{paths, shell};
 /// Each package's version, by name.
 pub type Versions = BTreeMap<String, String>;
 
-/// Whether this machine has the tool.
-fn is_here(tool: &Tool) -> bool {
-    tool.versions.as_deref().is_none_or(shell::is_installed)
-        && tool.when.as_deref().is_none_or(shell::passes)
+/// Whether this machine has a tool, and what one of its commands runs.
+pub fn is_here(tool: &Tool, command: Option<&str>) -> bool {
+    command.is_none_or(shell::is_installed) && tool.when.as_deref().is_none_or(shell::passes)
 }
 
-/// Every followed tool's versions at once, leaving out the tools this machine
-/// lacks.
-pub fn read_all(tools: &[Tool]) -> Vec<(&Tool, Result<Versions>)> {
-    thread::scope(|scope| {
-        let readers: Vec<_> =
-            tools.iter().map(|tool| (tool, scope.spawn(move || read_if_here(tool)))).collect();
-        readers
-            .into_iter()
-            .filter_map(|(tool, reader)| Some((tool, reader.join().expect("no panic")?)))
-            .collect()
-    })
-}
-
-pub fn read_if_here(tool: &Tool) -> Option<Result<Versions>> {
-    (tool.is_followed() && is_here(tool)).then(|| read(tool))
-}
-
-fn read(tool: &Tool) -> Result<Versions> {
+pub fn read(tool: &Tool) -> Result<Versions> {
     let mut versions = Versions::new();
     if let Some(command) = &tool.versions {
         versions = parse(&tool.name, &shell::capture(&mut shell::shell(command))?);
@@ -53,9 +34,6 @@ fn read(tool: &Tool) -> Result<Versions> {
 /// How many commits a clone moved forward by.
 pub fn count_commits(tool: &Tool, change: &Change) -> Option<usize> {
     let (old, new) = (change.old.as_deref()?, change.new.as_deref()?);
-    if !is_commit(old) || !is_commit(new) {
-        return None;
-    }
     let range = format!("{old}..{new}");
     let count = shell::git(&clone(tool, &change.name)?, &["rev-list", "--count", &range]);
     count.ok()?.trim().parse().ok().filter(|&count| count > 0)

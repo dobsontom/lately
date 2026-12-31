@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::versions::Versions;
+use crate::config::Tool;
+use crate::versions::{self, Versions};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Change {
@@ -51,14 +52,14 @@ fn short(version: &str) -> &str {
 }
 
 /// The files kept between runs.
-pub struct State {
+pub struct Store {
     dir: PathBuf,
 }
 
-impl State {
-    pub fn open(dir: PathBuf) -> Result<State> {
+impl Store {
+    pub fn open(dir: PathBuf) -> Result<Store> {
         fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-        Ok(State { dir })
+        Ok(Store { dir })
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -67,16 +68,11 @@ impl State {
 
     /// Compares a tool's versions with the last ones seen, and saves both them
     /// and the differences. A tool seen for the first time has none.
-    pub fn record(
-        &self,
-        tool: &str,
-        now: &Versions,
-        count_commits: impl Fn(&Change) -> Option<usize>,
-    ) -> Result<Vec<Change>> {
+    pub fn record(&self, tool: &Tool, now: &Versions) -> Result<Vec<Change>> {
         let lock = File::create(self.dir.join("lock"))?;
         lock.lock()?;
         let mut installed = self.installed()?;
-        let Some(before) = installed.insert(tool.to_string(), now.clone()) else {
+        let Some(before) = installed.insert(tool.name.clone(), now.clone()) else {
             self.save_installed(&installed)?;
             return Ok(Vec::new());
         };
@@ -85,19 +81,19 @@ impl State {
         if now.is_empty() && !before.is_empty() {
             bail!("nothing is listed, where {} were before", before.len());
         }
-        let mut changes = differences(tool, &before, now);
+        let mut changes = differences(&tool.name, &before, now);
         if changes.is_empty() {
             return Ok(changes);
         }
         for change in &mut changes {
-            change.commits = count_commits(change);
+            change.commits = versions::count_commits(tool, change);
         }
         self.append(&changes)?;
         self.save_installed(&installed)?;
         Ok(changes)
     }
 
-    fn installed(&self) -> Result<BTreeMap<String, Versions>> {
+    pub fn installed(&self) -> Result<BTreeMap<String, Versions>> {
         let path = self.dir.join("installed.json");
         match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text)
@@ -187,6 +183,12 @@ fn differences(tool: &str, before: &Versions, now: &Versions) -> Vec<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+
+    fn tool(name: &str) -> Tool {
+        let config = Config::parse(&format!("[{name}]\nversions = 'true'")).unwrap();
+        config.tools.into_iter().next().unwrap()
+    }
 
     fn versions(pairs: &[(&str, &str)]) -> Versions {
         pairs.iter().map(|&(name, version)| (name.into(), version.into())).collect()
@@ -201,8 +203,8 @@ mod tests {
     #[test]
     fn changes_are_what_differs_from_the_last_look() {
         let dir = tempfile::tempdir().unwrap();
-        let state = State::open(dir.path().into()).unwrap();
-        let look = |pairs| state.record("brew", &versions(pairs), |_| None).unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        let look = |pairs| store.record(&tool("brew"), &versions(pairs)).unwrap();
 
         assert_eq!(look(&[("jq", "1.8.1"), ("fd", "10.3.0"), ("bat", "0.26.0")]), []);
         let changes = look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]);
@@ -216,26 +218,26 @@ mod tests {
             ]
         );
         assert_eq!(look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]), []);
-        assert_eq!(state.history(), changes);
+        assert_eq!(store.history(), changes);
     }
 
     #[test]
     fn a_tool_added_later_starts_with_no_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let state = State::open(dir.path().into()).unwrap();
-        state.record("brew", &versions(&[("jq", "1.8.1")]), |_| None).unwrap();
-        assert_eq!(state.record("uv", &versions(&[]), |_| None).unwrap(), []);
-        let installed = state.record("uv", &versions(&[("ruff", "0.15.0")]), |_| None).unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.record(&tool("brew"), &versions(&[("jq", "1.8.1")])).unwrap();
+        assert_eq!(store.record(&tool("uv"), &versions(&[])).unwrap(), []);
+        let installed = store.record(&tool("uv"), &versions(&[("ruff", "0.15.0")])).unwrap();
         assert_eq!(installed.len(), 1);
     }
 
     #[test]
     fn a_listing_that_empties_at_once_removes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let state = State::open(dir.path().into()).unwrap();
-        let (one, two) = (versions(&[("jq", "1.8.1")]), versions(&[("jq", "1.8.2")]));
-        state.record("brew", &one, |_| None).unwrap();
-        assert!(state.record("brew", &versions(&[]), |_| None).is_err());
-        assert_eq!(state.record("brew", &two, |_| None).unwrap()[0].versions(), "1.8.1 → 1.8.2");
+        let store = Store::open(dir.path().into()).unwrap();
+        let look = |pairs| store.record(&tool("brew"), &versions(pairs));
+        look(&[("jq", "1.8.1")]).unwrap();
+        assert!(look(&[]).is_err());
+        assert_eq!(look(&[("jq", "1.8.2")]).unwrap()[0].versions(), "1.8.1 → 1.8.2");
     }
 }

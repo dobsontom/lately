@@ -1,22 +1,20 @@
 //! Runs each tool's update once those it waits for are over, and follows it.
 
-use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 use crate::config::{Config, Tool};
-use crate::history::{Change, State as Saved};
+use crate::history::{Change, Store};
+use crate::look::{self, Look, Recording};
 use crate::text::{clean_line, notice};
-use crate::{look, shell};
+use crate::{shell, versions};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -40,8 +38,8 @@ pub struct Step {
     pub about: String,
     after: Vec<String>,
     pub can_cancel: bool,
-    /// The check runs after everything else.
-    is_check: bool,
+    /// None for the check.
+    tool: Option<&'static Tool>,
 }
 
 pub struct Job {
@@ -57,7 +55,7 @@ pub struct Job {
     took: Duration,
     child: Option<Child>,
     /// Set once the command has ended, while its changes are being recorded.
-    ending: Option<(State, JoinHandle<Result<Vec<Change>>>)>,
+    ending: Option<(State, Option<Recording>)>,
     cancelled: Option<Instant>,
     signals_sent: usize,
 }
@@ -94,15 +92,12 @@ impl Job {
 
 pub struct Runner {
     pub jobs: Vec<Job>,
-    config: Arc<Config>,
-    saved: Arc<Saved>,
+    config: &'static Config,
+    store: &'static Store,
     logs: PathBuf,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
     is_detached: bool,
-    /// Tools still being read before anything updates, so what someone else
-    /// changed since the last look is not put down to this run.
-    looking: HashMap<String, JoinHandle<()>>,
     active: Duration,
     last_tick: Instant,
     /// Held for as long as this runs.
@@ -117,59 +112,53 @@ const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
 ];
 
 impl Runner {
-    pub fn new(config: Arc<Config>, saved: Arc<Saved>, is_detached: bool) -> Result<Runner> {
-        let lock = File::create(saved.path("update.lock"))?;
+    pub fn new(
+        config: &'static Config,
+        store: &'static Store,
+        is_detached: bool,
+    ) -> Result<Runner> {
+        let lock = File::create(store.path("update.lock"))?;
         match lock.try_lock() {
             Err(TryLockError::WouldBlock) => bail!("another update is still running"),
             Err(TryLockError::Error(error)) => return Err(error).context("could not lock"),
             Ok(()) => {}
         }
-        let logs = saved.path("logs");
+        let logs = store.path("logs");
         fs::create_dir_all(&logs)
             .with_context(|| format!("could not create {}", logs.display()))?;
-        let steps = config.tools.iter().filter_map(step).chain(check(&config));
-        let jobs: Vec<Job> = steps.map(|step| Job::new(step, &logs)).collect();
+        let mut steps: Vec<Step> = config.tools.iter().filter_map(step).collect();
+        if let Some(command) = &config.settings.check {
+            steps.push(check(command, &steps));
+        }
+        let jobs: Vec<Job> = steps.into_iter().map(|step| Job::new(step, &logs)).collect();
         if jobs.is_empty() {
             bail!("nothing in the config has an `update` that can run here");
         }
-        let looking = config.tools.iter().map(|tool| {
-            let name = tool.name.clone();
-            let (config, saved) = (Arc::clone(&config), Arc::clone(&saved));
-            let handle = thread::spawn({
-                let name = name.clone();
-                move || {
-                    // A failure is reported by the look after the update.
-                    let _ = config.tool(&name).map(|tool| look::record(tool, &saved));
-                }
-            });
-            (name, handle)
-        });
-        let looking = looking.collect();
         Ok(Runner {
             jobs,
             config,
-            saved,
+            store,
             logs,
             is_detached,
-            looking,
             active: Duration::ZERO,
             last_tick: Instant::now(),
             _lock: lock,
         })
     }
 
-    /// Starts and ends steps. Returns those that just ended.
-    pub fn tick(&mut self) -> Vec<usize> {
+    /// Starts and ends steps. Returns those that just ended. One whose tool is
+    /// still being looked at waits, so what someone else changed since the last
+    /// look is not put down to it.
+    pub fn tick(&mut self, look: &Look) -> Vec<usize> {
         if !self.is_done() {
             self.active += self.last_tick.elapsed();
         }
         self.last_tick = Instant::now();
-        self.looking.retain(|_, look| !look.is_finished());
         let ended = (0..self.jobs.len()).filter(|&i| self.poll(i)).collect();
         for i in 0..self.jobs.len() {
             let job = &self.jobs[i];
             if job.state == State::Waiting
-                && !self.looking.contains_key(&job.step.name)
+                && !look.is_reading(&job.step.name)
                 && self.waits_for(i).is_empty()
             {
                 self.start(i);
@@ -197,22 +186,13 @@ impl Runner {
 
     /// The steps a waiting one cannot start before.
     pub fn waits_for(&self, i: usize) -> Vec<&str> {
-        let step = &self.jobs[i].step;
-        self.jobs
-            .iter()
-            .map(|other| (other.state, &other.step))
-            .filter(|(state, other)| {
-                !state.is_over()
-                    && !other.is_check
-                    && (step.is_check || step.after.contains(&other.name))
-            })
-            .map(|(_, other)| other.name.as_str())
-            .collect()
+        let after = &self.jobs[i].step.after;
+        let is_awaited = |job: &&Job| !job.state.is_over() && after.contains(&job.step.name);
+        self.jobs.iter().filter(is_awaited).map(|job| job.step.name.as_str()).collect()
     }
 
     fn start(&mut self, i: usize) {
         let job = &mut self.jobs[i];
-        job.log.restart();
         job.started = Some(Instant::now());
         match spawn(&job.step.command, &job.log.path, self.is_detached) {
             Ok(child) => {
@@ -232,26 +212,30 @@ impl Runner {
             return false;
         }
         job.log.read_new();
-        if let Some((state, recording)) = job.ending.take_if(|(_, handle)| handle.is_finished()) {
-            match recording.join().expect("no panic") {
+        let is_recorded = |(_, recording): &mut (State, Option<Recording>)| {
+            recording.as_ref().is_none_or(Recording::is_finished)
+        };
+        if let Some((state, recording)) = job.ending.take_if(is_recorded) {
+            match recording.map_or(Ok(Vec::new()), |recording| recording.join().expect("no panic"))
+            {
                 Ok(changes) => job.changes.extend(changes),
                 Err(error) => {
                     job.log.lines.push(format!("warning: could not tell what changed: {error:#}"));
                 }
             }
             let hide = &self.config.settings.hide;
-            let is_hidden = |line: &String| hide.iter().any(|text| line.contains(text));
-            job.notices = job.log.all_lines().filter(|line| notice(line).is_some()).collect();
-            job.notices.retain(|line| !is_hidden(line));
+            let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
+            let is_notice = |line: &String| notice(line).is_some() && !is_hidden(line);
+            job.notices = job.log.all_lines().filter(is_notice).collect();
             job.took = job.elapsed();
             job.state = state;
-            if job.step.is_check {
+            if job.step.tool.is_none() {
                 if state == State::Passed {
-                    if let Err(error) = self.saved.mark_checked() {
+                    if let Err(error) = self.store.mark_checked() {
                         job.notices.push(format!("warning: {error:#}"));
                     }
                 } else {
-                    job.suspects = self.saved.since_check();
+                    job.suspects = self.store.since_check();
                 }
             }
             return true;
@@ -269,11 +253,7 @@ impl Runner {
             _ => State::Failed,
         };
         // Even one that failed can have changed something first.
-        let (config, saved) = (Arc::clone(&self.config), Arc::clone(&self.saved));
-        let name = job.step.name.clone();
-        let recording = thread::spawn(move || {
-            config.tool(&name).map_or(Ok(vec![]), |t| look::record(t, &saved))
-        });
+        let recording = job.step.tool.map(|tool| look::record(tool, self.store));
         job.ending = Some((state, recording));
         false
     }
@@ -312,7 +292,7 @@ impl Runner {
     pub fn retry(&mut self, i: usize) {
         for j in 0..self.jobs.len() {
             let job = &mut self.jobs[j];
-            if job.state.is_over() && (i == j || job.step.is_check) {
+            if job.state.is_over() && (i == j || job.step.tool.is_none()) {
                 let changes = std::mem::take(&mut job.changes);
                 *job = Job { changes, ..Job::new(job.step.clone(), &self.logs) };
             }
@@ -328,28 +308,27 @@ impl Runner {
     }
 }
 
-fn step(tool: &Tool) -> Option<Step> {
+fn step(tool: &'static Tool) -> Option<Step> {
     let command = tool.update.clone()?;
-    let is_here = shell::is_installed(&command) && tool.when.as_deref().is_none_or(shell::passes);
-    is_here.then(|| Step {
+    versions::is_here(tool, Some(&command)).then(|| Step {
         name: tool.name.clone(),
         about: tool.about.clone().unwrap_or_else(|| command.clone()),
         command,
         after: tool.after.clone(),
         can_cancel: tool.can_cancel,
-        is_check: false,
+        tool: Some(tool),
     })
 }
 
-fn check(config: &Config) -> Option<Step> {
-    Some(Step {
+fn check(command: &str, others: &[Step]) -> Step {
+    Step {
         name: "health check".into(),
         about: "whether things still work".into(),
-        command: config.settings.check.clone()?,
-        after: Vec::new(),
+        command: command.into(),
+        after: others.iter().map(|step| step.name.clone()).collect(),
         can_cancel: true,
-        is_check: true,
-    })
+        tool: None,
+    }
 }
 
 fn spawn(command: &str, log: &Path, is_detached: bool) -> std::io::Result<Child> {
@@ -358,7 +337,7 @@ fn spawn(command: &str, log: &Path, is_detached: bool) -> std::io::Result<Child>
     // written over by its next line.
     let log = File::options().append(true).open(log)?;
     let mut command = shell::shell(command);
-    command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    command.stdout(log.try_clone()?).stderr(log);
     if is_detached {
         // In a session of its own there is no terminal to find. sudo then fails
         // where it would ask for a password over the interface, and an
@@ -383,10 +362,6 @@ pub struct Log {
 impl Log {
     fn new(path: PathBuf) -> Log {
         Log { path, lines: Vec::new(), offset: 0, partial: Vec::new() }
-    }
-
-    fn restart(&mut self) {
-        *self = Log::new(std::mem::take(&mut self.path));
     }
 
     fn read_new(&mut self) {
@@ -417,6 +392,7 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
     use tempfile::TempDir;
 
     struct Sandbox {
@@ -430,8 +406,9 @@ mod tests {
 
         fn try_runner(&self, config: &str) -> Result<Runner> {
             let config = config.replace("$D", self.dir.path().to_str().unwrap());
-            let saved = Saved::open(self.dir.path().join("state")).unwrap();
-            Runner::new(Arc::new(Config::parse(&config).unwrap()), Arc::new(saved), true)
+            let store = Store::open(self.dir.path().join("state")).unwrap();
+            let config = Box::leak(Box::new(Config::parse(&config).unwrap()));
+            Runner::new(config, Box::leak(Box::new(store)), true)
         }
 
         /// A runner for a config in which $D is the sandbox's own folder. Tried
@@ -455,9 +432,11 @@ mod tests {
 
     fn tick_until(runner: &mut Runner, condition: impl Fn(&Runner) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
+        let mut look = Look::start(runner.config, runner.store);
         while !condition(runner) {
             assert!(Instant::now() < deadline, "timed out");
-            runner.tick();
+            look.tick();
+            runner.tick(&look);
             thread::sleep(Duration::from_millis(5));
         }
     }
@@ -481,13 +460,13 @@ mod tests {
         let config = "[tool]\nversions = 'cat $D/list'\nupdate = 'echo jq 3 >$D/list; exit 1'";
         let list = sandbox.dir.path().join("list");
         fs::write(&list, "jq 1\n").unwrap();
-        tick_until(&mut sandbox.runner(config), |runner| runner.looking.is_empty());
-        fs::write(&list, "jq 2\n").unwrap();
         let mut runner = sandbox.runner(config);
+        Look::start(runner.config, runner.store).wait();
+        fs::write(&list, "jq 2\n").unwrap();
         tick_until(&mut runner, Runner::is_done);
         let changes: Vec<_> = runner.jobs[0].changes.iter().map(Change::versions).collect();
         assert_eq!(changes, ["2 → 3"]);
-        let all: Vec<_> = runner.saved.history().iter().map(Change::versions).collect();
+        let all: Vec<_> = runner.store.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
     }
 

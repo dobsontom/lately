@@ -122,7 +122,7 @@ pub fn run_lines(
     width: usize,
 ) -> Vec<Line<'static>> {
     let over = || runner.jobs.iter().filter(|job| job.state.is_over());
-    let is_breaking = |change| news.position(change).is_some_and(|i| news.is_breaking(i));
+    let is_breaking = |change| news.position(change).is_some_and(|i| news.items[i].is_breaking());
     let mut changes: Vec<(&Change, bool)> =
         over().flat_map(|job| &job.changes).map(|change| (change, is_breaking(change))).collect();
     changes.sort_by_key(|(_, is_breaking)| !is_breaking);

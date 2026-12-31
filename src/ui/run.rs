@@ -88,7 +88,7 @@ impl RunView {
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
         let changes = jobs.iter().flat_map(|job| &job.changes);
         let changes: Vec<usize> = changes.filter_map(|change| news.position(change)).collect();
-        let breaking = changes.iter().find(|&&i| news.is_breaking(i));
+        let breaking = changes.iter().find(|&&i| news.items[i].is_breaking());
         breaking.or(changes.first()).copied()
     }
 
@@ -199,7 +199,7 @@ impl RunView {
             rows.push(ListItem::new(row(icon, &job.step.name, detail.trim(), width)));
         }
         self.list.select(Some(self.selected));
-        let steps = list("steps", rows, news.settings().highlight);
+        let steps = list("steps", rows, news.config.settings.highlight);
         frame.render_stateful_widget(steps, area, &mut self.list);
     }
 
@@ -223,7 +223,8 @@ impl RunView {
             (State::Cancelled, _) => "cancelled before it printed anything".into(),
         };
         let mut lines = vec![status.into()];
-        let past = || news.changes.iter().filter(|change| change.tool == job.step.name);
+        let changes = || news.items.iter().map(|item| &item.change);
+        let past = || changes().filter(|change| change.tool == job.step.name);
         if let Some(last) = past().next_back() {
             let changes: Vec<Change> =
                 past().filter(|change| change.time == last.time).cloned().collect();

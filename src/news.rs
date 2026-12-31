@@ -1,209 +1,182 @@
 //! Every change seen, with its release notes, and what they mean for the user's
 //! config, fetched in the background.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use jiff::Timestamp;
 
-use crate::config::{Config, Settings};
+use crate::config::Config;
 use crate::explain::explain;
-use crate::history::{Change, State};
+use crate::history::{Change, Store};
+use crate::look::Look;
 use crate::notes::{self, Notes};
+use crate::versions::Versions;
 
 const AT_ONCE: usize = 4;
 /// How many unread changes are checked for breaking ones before being opened.
 const AHEAD: usize = 20;
-
-#[derive(Default)]
-pub enum Loading<T> {
-    #[default]
-    Waiting,
-    Ready(T),
-    Failed(String),
-}
-
 /// How long a finished update waits to hear whether anything it brought breaks.
 pub const NOTES_WAIT: Duration = Duration::from_secs(5);
 
-enum Message {
-    Notes(usize, Result<Notes>),
-    Explanation(usize, Result<String>),
+/// Something being fetched, empty until its thread is done.
+type Pending<T> = Arc<OnceLock<Result<T, String>>>;
+
+fn start<T: Send + Sync + 'static>(
+    fetch: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Pending<T> {
+    let pending = Pending::default();
+    let result = Arc::clone(&pending);
+    thread::spawn(move || result.set(fetch().map_err(|error| format!("{error:#}"))));
+    pending
 }
 
-impl<T> From<Result<T>> for Loading<T> {
-    fn from(result: Result<T>) -> Loading<T> {
-        match result {
-            Ok(value) => Loading::Ready(value),
-            Err(error) => Loading::Failed(format!("{error:#}")),
+pub enum Loading<'a, T> {
+    Waiting,
+    Ready(&'a T),
+    Failed(&'a str),
+}
+
+impl<'a, T> From<&'a Pending<T>> for Loading<'a, T> {
+    fn from(pending: &'a Pending<T>) -> Loading<'a, T> {
+        match pending.get() {
+            None => Loading::Waiting,
+            Some(Ok(value)) => Loading::Ready(value),
+            Some(Err(error)) => Loading::Failed(error),
         }
     }
 }
 
+pub struct Item {
+    pub change: Change,
+    notes: Option<Pending<Notes>>,
+    explanation: Option<Pending<String>>,
+}
+
+impl Item {
+    fn new(change: Change) -> Item {
+        let nothing = || OnceLock::from(Err("removed, so there is nothing to read".into()));
+        let notes = change.new.is_none().then(|| Arc::new(nothing()));
+        Item { change, notes, explanation: None }
+    }
+
+    /// None until they are asked for.
+    pub fn notes(&self) -> Option<Loading<'_, Notes>> {
+        self.notes.as_ref().map(Loading::from)
+    }
+
+    /// None until it is asked for.
+    pub fn explanation(&self) -> Option<Loading<'_, String>> {
+        self.explanation.as_ref().map(Loading::from)
+    }
+
+    /// Something new here has nothing of the user's to break.
+    fn can_break(&self) -> bool {
+        self.change.old.is_some() && self.change.new.is_some()
+    }
+
+    pub fn is_breaking(&self) -> bool {
+        self.can_break()
+            && matches!(self.notes(), Some(Loading::Ready(notes)) if notes.is_breaking())
+    }
+}
+
 pub struct News {
-    config: Arc<Config>,
-    state: Arc<State>,
+    pub config: &'static Config,
+    store: &'static Store,
+    pub look: Look,
     /// Oldest first, so a place in it holds while more arrive.
-    pub changes: Vec<Change>,
+    pub items: Vec<Item>,
     seen: Option<Timestamp>,
-    /// By place in `changes`, from the moment they are asked for.
-    notes: BTreeMap<usize, Loading<Notes>>,
-    queue: VecDeque<usize>,
-    fetching: usize,
-    explanations: BTreeMap<usize, Loading<String>>,
-    /// Asked for, but still without the notes to explain.
-    unexplained: Vec<usize>,
-    sender: Sender<Message>,
-    receiver: Receiver<Message>,
 }
 
 impl News {
-    pub fn load(config: Arc<Config>, state: Arc<State>) -> News {
-        let (sender, receiver) = channel();
-        let mut news = News {
-            seen: state.seen(),
-            config,
-            state,
-            changes: Vec::new(),
-            notes: BTreeMap::new(),
-            queue: VecDeque::new(),
-            fetching: 0,
-            explanations: BTreeMap::new(),
-            unexplained: Vec::new(),
-            sender,
-            receiver,
-        };
+    /// Starts with the changes seen before, and looks for more.
+    pub fn load(config: &'static Config, store: &'static Store) -> News {
+        let look = Look::start(config, store);
+        let mut news = News { config, store, look, items: Vec::new(), seen: store.seen() };
         news.reload();
         news
     }
 
     /// Takes in the changes recorded since.
     pub fn reload(&mut self) {
-        let known = self.changes.len();
-        self.changes = self.state.history();
-        let unread: Vec<usize> = (known..self.changes.len())
-            .filter(|&i| self.is_unread(i) && self.can_break(i))
-            .rev()
-            .take(AHEAD)
-            .collect();
-        // Ahead of older ones still waiting.
-        unread.into_iter().rev().for_each(|i| self.queue.push_front(i));
+        let new = self.store.history().into_iter().skip(self.items.len());
+        self.items.extend(new.map(Item::new));
+    }
+
+    /// How many packages are followed, and from how many tools.
+    pub fn following(&self) -> (usize, usize) {
+        let installed = self.store.installed().unwrap_or_default();
+        (installed.values().map(Versions::len).sum(), installed.len())
     }
 
     pub fn position(&self, change: &Change) -> Option<usize> {
-        self.changes.iter().rposition(|known| known == change)
-    }
-
-    /// Whether it is still to be known if any of the changes breaks something.
-    pub fn is_awaiting<'a>(&self, mut changes: impl Iterator<Item = &'a Change>) -> bool {
-        let is_unknown = |i| matches!(self.notes.get(&i), None | Some(Loading::Waiting));
-        changes.any(|c| self.position(c).is_some_and(|i| self.can_break(i) && is_unknown(i)))
+        self.items.iter().rposition(|item| item.change == *change)
     }
 
     pub fn is_unread(&self, i: usize) -> bool {
-        self.seen.is_none_or(|seen| self.changes[i].time > seen)
+        self.seen.is_none_or(|seen| self.items[i].change.time > seen)
     }
 
     pub fn unread(&self) -> usize {
-        (0..self.changes.len()).filter(|&i| self.is_unread(i)).count()
+        (0..self.items.len()).filter(|&i| self.is_unread(i)).count()
     }
 
-    /// Something new here has nothing of the user's to break.
-    fn can_break(&self, i: usize) -> bool {
-        self.changes[i].old.is_some() && self.changes[i].new.is_some()
-    }
-
-    pub fn is_breaking(&self, i: usize) -> bool {
-        self.can_break(i)
-            && matches!(self.notes.get(&i), Some(Loading::Ready(notes)) if notes.is_breaking())
-    }
-
-    /// None until they are asked for.
-    pub fn notes(&self, i: usize) -> Option<&Loading<Notes>> {
-        self.notes.get(&i)
+    /// The unread changes to check for breaking ones, newest first.
+    fn ahead(&self) -> impl Iterator<Item = usize> {
+        let newest_first = (0..self.items.len()).rev();
+        newest_first.filter(|&i| self.is_unread(i) && self.items[i].can_break()).take(AHEAD)
     }
 
     /// Whether the check of what is unread is still going.
     pub fn is_checking(&self) -> bool {
-        self.fetching > 0 || !self.queue.is_empty()
+        self.ahead().any(|i| matches!(self.items[i].notes(), None | Some(Loading::Waiting)))
     }
 
     /// Takes in what has arrived and starts on more, the open change's first.
     pub fn tick(&mut self, open: Option<usize>) {
-        while let Ok(message) = self.receiver.try_recv() {
-            match message {
-                Message::Notes(i, result) => {
-                    self.fetching -= 1;
-                    self.notes.insert(i, result.into());
-                }
-                Message::Explanation(i, result) => {
-                    self.explanations.insert(i, result.into());
-                }
-            }
+        if self.look.tick() {
+            self.reload();
         }
-        for i in std::mem::take(&mut self.unexplained) {
-            self.explain(i);
-        }
-        if let Some(i) = open.filter(|i| !self.notes.contains_key(i)) {
+        if let Some(i) = open {
             self.fetch(i);
         }
-        while self.fetching < AT_ONCE {
-            let Some(i) = self.queue.pop_front() else {
-                break;
-            };
-            if !self.notes.contains_key(&i) {
-                self.fetch(i);
-            }
+        let is_waiting = |item: &&Item| matches!(item.notes(), Some(Loading::Waiting));
+        let room = AT_ONCE.saturating_sub(self.items.iter().filter(is_waiting).count());
+        let unasked = self.ahead().filter(|&i| self.items[i].notes.is_none());
+        for i in unasked.take(room).collect::<Vec<_>>() {
+            self.fetch(i);
         }
     }
 
-    fn fetch(&mut self, i: usize) {
-        self.fetching += 1;
-        self.notes.insert(i, Loading::Waiting);
-        let (config, change) = (Arc::clone(&self.config), self.changes[i].clone());
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            let notes = config
-                .tool(&change.tool)
-                .with_context(|| format!("[{}] is no longer in the config", change.tool))
-                .and_then(|tool| notes::cached(tool, &change));
-            let _ = sender.send(Message::Notes(i, notes));
-        });
-    }
-
-    pub fn settings(&self) -> &Settings {
-        &self.config.settings
-    }
-
-    /// None until it is asked for.
-    pub fn explanation(&self, i: usize) -> Option<&Loading<String>> {
-        self.explanations.get(&i)
+    /// Asks for a change's notes, unless they have been asked for already.
+    fn fetch(&mut self, i: usize) -> Pending<Notes> {
+        let Item { change, notes, .. } = &mut self.items[i];
+        let (config, change) = (self.config, change.clone());
+        Arc::clone(notes.get_or_insert_with(|| start(move || fetch(config, &change))))
     }
 
     /// Asks what a change means for the user's config, once its notes are here.
     pub fn explain(&mut self, i: usize) {
-        let notes = match self.notes.get(&i) {
-            Some(Loading::Ready(notes)) => notes.clone(),
-            Some(Loading::Failed(_)) => return drop(self.explanations.remove(&i)),
-            Some(Loading::Waiting) | None => {
-                self.explanations.insert(i, Loading::Waiting);
-                return self.unexplained.push(i);
-            }
-        };
-        self.explanations.insert(i, Loading::Waiting);
-        let (config, change) = (Arc::clone(&self.config), self.changes[i].clone());
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            let _ = sender.send(Message::Explanation(i, explain(&config, &change, &notes)));
-        });
+        let notes = self.fetch(i);
+        let (config, change) = (self.config, self.items[i].change.clone());
+        self.items[i].explanation = Some(start(move || {
+            let notes = notes.wait().as_ref().map_err(|error| anyhow!("{error}"))?;
+            explain(config, &change, notes)
+        }));
     }
 
     /// Marks everything up to now as read, for the next time.
     pub fn mark_read(&self) -> Result<()> {
-        self.changes.last().map_or(Ok(()), |last| self.state.mark_seen(last.time))
+        self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
     }
+}
+
+pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
+    let tool = config.tool(&change.tool);
+    let tool = tool.with_context(|| format!("[{}] is no longer in the config", change.tool))?;
+    notes::cached(tool, change)
 }

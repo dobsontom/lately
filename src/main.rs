@@ -18,7 +18,6 @@ use std::env;
 use std::io::{IsTerminal, stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,8 +25,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use config::Config;
-use history::State;
-use look::Look;
+use history::Store;
 use news::{NOTES_WAIT, News};
 use runner::Runner;
 
@@ -65,32 +63,21 @@ fn main() -> ExitCode {
 
 /// Returns whether everything it ran passed.
 fn run(cli: Cli) -> Result<bool> {
-    let config = Arc::new(load_config(&cli.config.unwrap_or_else(paths::config_file))?);
-    let state = Arc::new(State::open(paths::state_dir())?);
+    let config = load_config(&cli.config.unwrap_or_else(paths::config_file))?;
+    // Leaked, since threads that nothing waits for use both until the end.
+    let config: &Config = Box::leak(Box::new(config));
+    let store: &Store = Box::leak(Box::new(Store::open(paths::state_dir())?));
     let is_interactive = stdin().is_terminal() && stdout().is_terminal();
-    if let Some(Action::Update) = cli.command {
-        let runner = Runner::new(Arc::clone(&config), Arc::clone(&state), is_interactive)?;
-        let news = News::load(config, state);
-        return if is_interactive {
-            ui::App::update(news, runner)
-        } else {
-            Ok(update_plainly(news, runner))
-        };
+    let runner = cli.command.map(|Action::Update| Runner::new(config, store, is_interactive));
+    let runner = runner.transpose()?;
+    let news = News::load(config, store);
+    if is_interactive {
+        return ui::App::new(news, runner, cli.name.unwrap_or_default()).open();
     }
-
-    let warnings = if is_interactive {
-        let news = News::load(Arc::clone(&config), Arc::clone(&state));
-        let looking = thread::spawn(move || Look::take(&config, &state));
-        ui::App::browse(news, cli.name.unwrap_or_default(), looking)?
-    } else {
-        let look = Look::take(&config, &state);
-        print_changes(&config, &state, cli.name.as_deref())?;
-        look.warnings
-    };
-    for warning in warnings {
-        eprintln!("warning: {warning}");
+    match runner {
+        Some(runner) => Ok(update_plainly(news, runner)),
+        None => print_changes(news, cli.name.as_deref()).map(|()| true),
     }
-    Ok(true)
 }
 
 /// With no terminal to draw on: each step as it ends, and then what they did.
@@ -98,7 +85,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const FAILURE_LINES: usize = 40;
     let mut done_at = None;
     loop {
-        for i in runner.tick() {
+        for i in runner.tick(&news.look) {
             let job = &runner.jobs[i];
             let time = text::duration(job.elapsed());
             println!("{} {} {time}", report::icon(job.state).content, job.step.name);
@@ -107,7 +94,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         news.tick(None);
         if runner.is_done() {
             let waited = done_at.get_or_insert_with(Instant::now).elapsed();
-            if waited > NOTES_WAIT || !news.is_awaiting(runner.changes()) {
+            if waited > NOTES_WAIT || !news.is_checking() {
                 break;
             }
         }
@@ -138,20 +125,22 @@ fn load_config(path: &Path) -> Result<Config> {
 
 /// Without a terminal: every unread change, or the last to one package with its
 /// release notes.
-fn print_changes(config: &Config, state: &State, name: Option<&str>) -> Result<()> {
-    let history = state.history();
+fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
+    news.look.wait();
+    news.reload();
+    for warning in &news.look.warnings {
+        eprintln!("warning: {warning}");
+    }
     let Some(name) = name else {
-        let seen = state.seen();
-        for change in history.iter().rev().filter(|c| seen.is_none_or(|seen| c.time > seen)) {
+        for i in (0..news.items.len()).rev().filter(|&i| news.is_unread(i)) {
+            let change = &news.items[i].change;
             println!("{:<14}{:<24}{}", change.tool, change.name, change.summary());
         }
         return Ok(());
     };
-    let change = history.iter().rfind(|change| change.name == name);
+    let change = news.items.iter().map(|item| &item.change).rfind(|change| change.name == name);
     let change = change.with_context(|| format!("no change to {name} seen yet"))?;
-    let tool = config.tool(&change.tool);
-    let tool = tool.with_context(|| format!("[{}] is not in the config", change.tool))?;
-    let notes = notes::cached(tool, change)?;
+    let notes = news::fetch(news.config, change)?;
     println!("{} {}\n{}\n\n{}", change.name, change.versions(), notes.url, notes.text);
     Ok(())
 }

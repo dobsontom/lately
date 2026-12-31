@@ -11,7 +11,7 @@ use ratatui::widgets::{ListItem, ListState};
 
 use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, row};
 use crate::history::Change;
-use crate::news::{Loading, News};
+use crate::news::{Item, Loading, News};
 use crate::notes::is_breaking;
 use crate::text;
 
@@ -49,7 +49,7 @@ impl ChangesView {
         let matches = |change: &Change| {
             change.name.to_lowercase().contains(&filter) || change.tool.to_lowercase() == filter
         };
-        (0..news.changes.len()).rev().filter(|&i| matches(&news.changes[i])).collect()
+        (0..news.items.len()).rev().filter(|&i| matches(&news.items[i].change)).collect()
     }
 
     fn selected(&self, shown: &[usize]) -> Option<usize> {
@@ -65,8 +65,7 @@ impl ChangesView {
     /// The change whose notes are wanted now.
     pub fn tick(&mut self, news: &News) -> Option<usize> {
         self.rested += 1;
-        let open = self.selected(&self.shown(news))?;
-        (self.rested >= REST && news.changes[open].new.is_some()).then_some(open)
+        self.selected(&self.shown(news)).filter(|_| self.rested >= REST)
     }
 
     /// Returns something to tell the user, if there is anything to.
@@ -114,15 +113,13 @@ impl ChangesView {
     }
 
     fn explain(&mut self, news: &mut News) -> Result<(), String> {
-        if news.settings().explain.is_none() {
+        if news.config.settings.explain.is_none() {
             return Err("set `explain` in the config to ask what affects yours".into());
         }
         let selected = self.selected(&self.shown(news));
-        let has_notes = |i: &usize| {
-            news.changes[*i].new.is_some() && !matches!(news.notes(*i), Some(Loading::Failed(_)))
-        };
+        let has_notes = |i: &usize| !matches!(news.items[*i].notes(), Some(Loading::Failed(_)));
         let i = selected.filter(has_notes).ok_or("there are no release notes to explain")?;
-        if !matches!(news.explanation(i), Some(Loading::Waiting)) {
+        if !matches!(news.items[i].explanation(), Some(Loading::Waiting)) {
             news.explain(i);
         }
         self.notes.reset();
@@ -130,8 +127,8 @@ impl ChangesView {
     }
 
     fn open_in_browser(&self, news: &News) -> Result<(), String> {
-        let selected = self.selected(&self.shown(news)).and_then(|i| news.notes(i));
-        let Some(Loading::Ready(notes)) = selected else {
+        let selected = self.selected(&self.shown(news)).map(|i| &news.items[i]);
+        let Some(Loading::Ready(notes)) = selected.and_then(Item::notes) else {
             return Err("there are no release notes to open".into());
         };
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -148,12 +145,14 @@ impl ChangesView {
     /// The keys worth offering now, the most useful first.
     pub fn hints(&self, news: &News) -> Vec<Hint> {
         let mut hints = Vec::new();
-        if news.changes.is_empty() {
+        if news.items.is_empty() {
             return hints;
         }
-        let selected = self.selected(&self.shown(news));
-        if let Some(i) = selected.filter(|&i| matches!(news.notes(i), Some(Loading::Ready(_)))) {
-            if news.settings().explain.is_some() && news.explanation(i).is_none() {
+        let selected = self.selected(&self.shown(news)).map(|i| &news.items[i]);
+        if let Some(item) = selected
+            && matches!(item.notes(), Some(Loading::Ready(_)))
+        {
+            if news.config.settings.explain.is_some() && item.explanation().is_none() {
                 hints.push(("e", "ask what affects my config"));
             }
             hints.push(("o", "open in browser"));
@@ -183,14 +182,14 @@ impl ChangesView {
             let nothing = "nothing here has changed since it was first looked at".dim();
             return self.notes.draw(frame, right, "notes", vec![nothing.into()], false);
         };
-        let change = &news.changes[i];
-        let mut lines = explanation_lines(news.explanation(i), spinner);
-        lines.extend(match news.notes(i) {
-            _ if change.new.is_none() => vec!["removed, so there is nothing to read".dim().into()],
+        let item = &news.items[i];
+        let mut lines = explanation_lines(item, spinner);
+        lines.extend(match item.notes() {
             Some(Loading::Ready(notes)) => notes_lines(&notes.text),
-            Some(Loading::Failed(error)) => vec![error.clone().dim().into()],
+            Some(Loading::Failed(error)) => vec![error.to_string().dim().into()],
             Some(Loading::Waiting) | None => vec!["fetching…".dim().into()],
         });
+        let change = &item.change;
         let title = format!("{} {} · {}", change.name, change.versions(), change.tool);
         self.notes.draw(frame, right, &title, lines, false);
     }
@@ -208,7 +207,8 @@ impl ChangesView {
         let mut rows: Vec<ListItem> = Vec::new();
         let mut last_day = None;
         for &i in shown {
-            let change = &news.changes[i];
+            let item = &news.items[i];
+            let change = &item.change;
             let day = text::day(change.time);
             if last_day.replace(day) != Some(day) {
                 rows.push(ListItem::new(text::day_name(day).bold()));
@@ -216,11 +216,11 @@ impl ChangesView {
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));
             }
-            let icon = match news.notes(i) {
-                _ if matches!(news.explanation(i), Some(Loading::Waiting)) => spinner.magenta(),
-                _ if matches!(news.explanation(i), Some(Loading::Ready(_))) => "✦".magenta(),
+            let icon = match item.notes() {
+                _ if matches!(item.explanation(), Some(Loading::Waiting)) => spinner.magenta(),
+                _ if matches!(item.explanation(), Some(Loading::Ready(_))) => "✦".magenta(),
                 Some(Loading::Waiting) => spinner.cyan(),
-                _ if news.is_breaking(i) => "!".yellow().bold(),
+                _ if item.is_breaking() => "!".yellow().bold(),
                 _ if news.is_unread(i) => "•".cyan(),
                 _ => " ".into(),
             };
@@ -236,21 +236,18 @@ impl ChangesView {
             filter => format!("changes matching {filter}"),
         };
         // The padding keeps a day's heading in view with its first change.
-        let changes = list(&title, rows, news.settings().highlight).scroll_padding(1);
+        let changes = list(&title, rows, news.config.settings.highlight).scroll_padding(1);
         frame.render_stateful_widget(changes, area, &mut self.list);
     }
 }
 
-fn explanation_lines(
-    explanation: Option<&Loading<String>>,
-    spinner: &'static str,
-) -> Vec<Line<'static>> {
-    let mut lines: Vec<Line> = match explanation {
+fn explanation_lines(item: &Item, spinner: &'static str) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line> = match item.explanation() {
         None => return Vec::new(),
         Some(Loading::Waiting) => {
             vec![format!("{spinner} reading these beside your config").magenta().into()]
         }
-        Some(Loading::Failed(error)) => vec![error.clone().red().into()],
+        Some(Loading::Failed(error)) => vec![error.to_string().red().into()],
         Some(Loading::Ready(text)) => std::iter::once("For your config".magenta().bold().into())
             .chain(text.lines().map(|line| line.to_string().into()))
             .collect(),
@@ -299,15 +296,13 @@ fn without_addresses(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyModifiers;
 
     use super::*;
     use crate::config::Config;
-    use crate::history::State;
+    use crate::history::Store;
 
     fn drawn(view: &mut ChangesView, news: &News) -> String {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
@@ -318,15 +313,16 @@ mod tests {
     #[test]
     fn a_selected_change_stays_open_while_newer_ones_arrive() {
         let dir = tempfile::tempdir().unwrap();
-        let state = Arc::new(State::open(dir.path().into()).unwrap());
+        let store: &Store = Box::leak(Box::new(Store::open(dir.path().into()).unwrap()));
+        let brew = &Config::parse("[brew]\nversions = 'true'").unwrap().tools[0];
         let install = |jq: &str, fd: &str| {
             let versions = [("jq", jq), ("fd", fd)].map(|(n, v)| (n.to_string(), v.to_string()));
-            state.record("brew", &versions.into(), |_| None).unwrap();
+            store.record(brew, &versions.into()).unwrap();
         };
         install("1.8.0", "10.3.0");
         install("1.8.1", "10.3.0");
         install("1.8.2", "10.3.0");
-        let mut news = News::load(Arc::new(Config::default()), Arc::clone(&state));
+        let mut news = News::load(Box::leak(Box::default()), store);
         let mut view = ChangesView::new(String::new());
         assert!(drawn(&mut view, &news).contains(" jq 1.8.1 → 1.8.2 · brew "));
 

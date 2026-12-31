@@ -1,40 +1,61 @@
 //! A look at everything installed, recording what differs from the last one.
 
+use std::thread::{self, JoinHandle};
+
 use anyhow::Result;
 
 use crate::config::{Config, Tool};
-use crate::history::{Change, State};
-use crate::versions::{self, Versions};
+use crate::history::{Change, Store};
+use crate::versions;
+
+/// One tool being looked at, and what differs.
+pub type Recording = JoinHandle<Result<Vec<Change>>>;
 
 #[derive(Default)]
 pub struct Look {
-    /// How many packages are followed, and from how many tools.
-    pub packages: usize,
-    pub tools: usize,
+    reading: Vec<(&'static str, Recording)>,
     pub warnings: Vec<String>,
 }
 
 impl Look {
-    pub fn take(config: &Config, state: &State) -> Look {
-        let mut look = Look::default();
-        for (tool, read) in versions::read_all(&config.tools) {
-            match read.and_then(|now| Ok((now.len(), save(tool, &now, state)?))) {
-                Ok((packages, _)) => {
-                    look.packages += packages;
-                    look.tools += 1;
-                }
-                Err(error) => look.warnings.push(format!("{}: {error:#}", tool.name)),
+    pub fn start(config: &'static Config, store: &'static Store) -> Look {
+        let reading = config.tools.iter().map(|tool| (tool.name.as_str(), record(tool, store)));
+        Look { reading: reading.collect(), warnings: Vec::new() }
+    }
+
+    /// Returns whether any tool's was over since the last time.
+    pub fn tick(&mut self) -> bool {
+        self.end(Recording::is_finished)
+    }
+
+    pub fn wait(&mut self) {
+        self.end(|_| true);
+    }
+
+    fn end(&mut self, is_ready: impl Fn(&Recording) -> bool) -> bool {
+        let before = self.reading.len();
+        for (tool, recording) in self.reading.extract_if(.., |(_, recording)| is_ready(recording)) {
+            if let Err(error) = recording.join().expect("no panic") {
+                self.warnings.push(format!("{tool}: {error:#}"));
             }
         }
-        look
+        self.reading.len() < before
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.reading.is_empty()
+    }
+
+    pub fn is_reading(&self, tool: &str) -> bool {
+        self.reading.iter().any(|(name, _)| *name == tool)
     }
 }
 
-/// The same for one tool, returning what differs.
-pub fn record(tool: &Tool, state: &State) -> Result<Vec<Change>> {
-    versions::read_if_here(tool).map_or(Ok(Vec::new()), |now| save(tool, &now?, state))
-}
-
-fn save(tool: &Tool, now: &Versions, state: &State) -> Result<Vec<Change>> {
-    state.record(&tool.name, now, |change| versions::count_commits(tool, change))
+pub fn record(tool: &'static Tool, store: &'static Store) -> Recording {
+    thread::spawn(move || {
+        if !tool.is_followed() || !versions::is_here(tool, tool.versions.as_deref()) {
+            return Ok(Vec::new());
+        }
+        store.record(tool, &versions::read(tool)?)
+    })
 }

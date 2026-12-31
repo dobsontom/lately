@@ -4,7 +4,6 @@ mod changes;
 mod run;
 mod widgets;
 
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -15,7 +14,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
-use crate::look::Look;
 use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
@@ -66,9 +64,6 @@ pub struct App {
     changes: ChangesView,
     run: Option<RunView>,
     view: View,
-    /// The look at what is installed, until it is over.
-    looking: Option<JoinHandle<Look>>,
-    look: Look,
     message: String,
     has_read: bool,
     /// Whether a key has been pressed. Until then, an update with nothing to read
@@ -80,16 +75,15 @@ pub struct App {
 }
 
 impl App {
-    fn new(news: News, filter: String, view: View) -> App {
+    /// Shows the changes, or an update where there is one to follow.
+    pub fn new(news: News, runner: Option<Runner>, filter: String) -> App {
         App {
             news,
             changes: ChangesView::new(filter),
-            run: None,
-            view,
-            looking: None,
-            look: Look::default(),
+            view: if runner.is_some() { View::Run } else { View::Changes },
+            has_read: runner.is_none(),
+            run: runner.map(RunView::new),
             message: String::new(),
-            has_read: view == View::Changes,
             is_used: false,
             help: false,
             quit: Quit::No,
@@ -97,24 +91,19 @@ impl App {
         }
     }
 
-    /// Shows the changes. Returns what the look at what is installed could not
-    /// do.
-    pub fn browse(news: News, filter: String, looking: JoinHandle<Look>) -> Result<Vec<String>> {
-        let mut app = App::new(news, filter, View::Changes);
-        app.looking = Some(looking);
-        app.open()?;
-        Ok(app.look.warnings)
-    }
-
-    /// Follows an update to its end. Returns whether everything passed.
-    pub fn update(news: News, runner: Runner) -> Result<bool> {
-        let mut app = App::new(news, String::new(), View::Run);
-        app.run = Some(RunView::new(runner));
-        app.open()?;
-        let Some(RunView { runner, .. }) = &app.run else {
+    /// Returns whether everything it ran passed.
+    pub fn open(mut self) -> Result<bool> {
+        ratatui::run(|terminal| self.event_loop(terminal))?;
+        if self.has_read {
+            self.news.mark_read()?;
+        }
+        let Some(RunView { runner, .. }) = &self.run else {
+            for warning in &self.news.look.warnings {
+                eprintln!("warning: {warning}");
+            }
             return Ok(true);
         };
-        report::print_lines(&report::run_lines(runner, &app.news, FAILURE_LINES, usize::MAX));
+        report::print_lines(&report::run_lines(runner, &self.news, FAILURE_LINES, usize::MAX));
         for job in runner.jobs.iter().filter(|job| !job.state.is_over()) {
             println!("{} is still running: {}", job.step.name, job.log.path.display());
         }
@@ -122,11 +111,6 @@ impl App {
         last.spans.extend(report::next_step(runner));
         report::print_lines(&[last]);
         Ok(runner.passed())
-    }
-
-    fn open(&mut self) -> Result<()> {
-        ratatui::run(|terminal| self.event_loop(terminal))?;
-        if self.has_read { self.news.mark_read() } else { Ok(()) }
     }
 
     fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
@@ -149,11 +133,7 @@ impl App {
 
     fn tick(&mut self) {
         self.frame += 1;
-        if let Some(looking) = self.looking.take_if(|looking| looking.is_finished()) {
-            self.look = looking.join().expect("no panic");
-            self.news.reload();
-        }
-        if self.run.as_mut().is_some_and(|run| !run.runner.tick().is_empty()) {
+        if self.run.as_mut().is_some_and(|run| !run.runner.tick(&self.news.look).is_empty()) {
             self.news.reload();
         }
         let open = match self.view {
@@ -239,7 +219,7 @@ impl App {
     // === Drawing ===
 
     fn draw(&mut self, frame: &mut Frame) {
-        let width = self.news.settings().width;
+        let width = self.news.config.settings.width;
         let area = Rect::new(0, 0, width, self.height()).intersection(frame.area());
         let [header, body, footer] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
@@ -252,14 +232,14 @@ impl App {
         match (&mut self.run, self.view) {
             _ if self.help => self.draw_help(frame, body),
             (Some(run), View::Run) => run.draw(frame, body, &self.news, spinner),
-            _ if self.news.changes.is_empty() => self.draw_welcome(frame, body),
+            _ if self.news.items.is_empty() => self.draw_welcome(frame, body),
             _ => self.changes.draw(frame, body, &self.news, spinner),
         }
         frame.render_widget(self.footer(usize::from(footer.width)), footer);
     }
 
     fn height(&self) -> u16 {
-        let most = self.news.settings().height;
+        let most = self.news.config.settings.height;
         let lines = match (&self.run, self.view) {
             _ if self.help => RUN_HELP.len() + HELP.len(),
             (Some(run), View::Run) => run.height(&self.news),
@@ -275,7 +255,7 @@ impl App {
                 spans.extend(run.progress(spinner));
                 return Line::from(spans);
             }
-            _ if self.looking.is_some() => Some("looking at what is installed"),
+            _ if !self.news.look.is_over() => Some("looking at what is installed"),
             _ if self.news.is_checking() => Some("reading release notes"),
             _ => None,
         };
@@ -301,8 +281,8 @@ impl App {
 
     fn draw_welcome(&self, frame: &mut Frame, area: Rect) {
         let mut lines: Vec<Line> = Vec::new();
-        if self.looking.is_none() {
-            let Look { packages, tools, .. } = self.look;
+        if self.news.look.is_over() {
+            let (packages, tools) = self.news.following();
             if tools > 0 {
                 lines.push(format!("Following {packages} packages from {tools} tools.").into());
                 lines.push(Line::default());
