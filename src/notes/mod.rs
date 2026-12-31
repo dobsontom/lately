@@ -19,6 +19,7 @@ use crate::history::Change;
 use crate::text::clean;
 use crate::{paths, shell, versions};
 pub use breaking::is_breaking;
+pub use changelog::is_fence;
 use github::{Release, Repo};
 use version::{Version, prefix};
 
@@ -150,8 +151,11 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
         releases = repo.releases(100)?;
     }
     releases.retain(|release| is_passed(release, old, new_tag, new));
-    let section =
-        |release: &Release| format!("# {}\n\n{}\n\n", release.tag_name, body(release).trim());
+    let section = |release: &Release| {
+        let (tag, body) = (&release.tag_name, body(release).trim());
+        let is_titled = changelog::is_titled(body, &Version::parse(tag));
+        if is_titled { format!("{body}\n\n") } else { format!("# {tag}\n\n{body}\n\n") }
+    };
     let mut text: String = releases.iter().filter(|r| letters(body(r)) > 0).map(section).collect();
     let mut url = format!("{}/releases", repo.url());
     let said = letters(&text);

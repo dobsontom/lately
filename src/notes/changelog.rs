@@ -19,7 +19,7 @@ pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
     let mut is_code = false;
     let mut start = None;
     for i in 0..lines.len() {
-        is_code ^= line(i).trim_start_matches([' ', '\t', '-', '*']).starts_with("```");
+        is_code ^= is_fence(line(i));
         let before = i.checked_sub(1).map_or("", line);
         // One level below a version's heading can still be a version, since some
         // projects write a patch release smaller. Any deeper is about something
@@ -35,6 +35,17 @@ pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
         }
     }
     Some(lines[start?..].join("\n"))
+}
+
+/// Whether it opens with a heading of its own for this version.
+pub fn is_titled(text: &str, version: &Version) -> bool {
+    let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
+    level(first) > 0 && self::version(first).as_ref() == Some(version)
+}
+
+/// Whether a line starts or ends a block of code, which can be in a bullet.
+pub fn is_fence(line: &str) -> bool {
+    line.trim_start_matches([' ', '\t', '-', '*']).starts_with("```")
 }
 
 fn level(line: &str) -> usize {
@@ -95,6 +106,21 @@ mod tests {
             let text = format!("## 11.0.1\n\n{inside}\n\n* fix\n\n## 11.0.0\n\n* old\n");
             let expected = format!("## 11.0.1\n\n{inside}\n\n* fix\n");
             assert_eq!(cut(&text, "11.0.0", "11.0.1"), expected);
+        }
+    }
+
+    #[test]
+    fn a_release_that_opens_with_its_own_version_is_titled() {
+        for (tag, first) in [
+            ("v0.27.0", "# v0.27.0"),
+            ("@biomejs/biome@2.6.12", "## 2.6.12"),
+            ("v1.12.8", "## dbt-core 1.12.8 - December 02, 2026"),
+            ("v1.28.0", "## [1.28.0](https://a.b/compare/v1.27.0...v1.28.0) (2026-12-06)"),
+        ] {
+            assert!(is_titled(&format!("\n{first}\n\n- a"), &Version::parse(tag)), "{first}");
+        }
+        for first in ["## What's Changed", "## Since v0.26.0", "v0.27.0 is a small release"] {
+            assert!(!is_titled(first, &Version::parse("v0.27.0")), "{first}");
         }
     }
 

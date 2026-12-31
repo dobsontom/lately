@@ -4,38 +4,42 @@
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
-use crate::notes::is_breaking;
+use crate::notes::{is_breaking, is_fence};
 use crate::text::{add, wrap};
 
 /// Wraps by itself, since a paragraph cannot indent what it wraps.
 pub fn lines(text: &str, width: usize) -> Vec<Line<'static>> {
-    let top_level = text.lines().filter_map(heading).map(|(level, _)| level).min();
+    let text = without_html(text);
+    let mut is_code = false;
+    let is_prose = |line: &&str| {
+        is_code ^= is_fence(line);
+        !is_code
+    };
+    let levels = text.lines().filter(is_prose).filter_map(heading).map(|(level, _)| level);
+    let top_level = levels.min();
     let mut lines = Vec::new();
     let mut is_code = false;
     let mut has_gap = true;
     for raw in text.lines() {
-        if raw.trim_start().starts_with("```") {
+        if is_fence(raw) {
             is_code = !is_code;
             continue;
         }
-        if raw.trim().is_empty() {
-            if !has_gap {
-                lines.push(Line::default());
-            }
-            has_gap = true;
+        let line = without_addresses(raw);
+        let heading = heading(&line).filter(|_| !is_code);
+        let is_blank = raw.trim().is_empty();
+        let is_gap = is_blank || heading.is_some();
+        if is_gap && !has_gap {
+            lines.push(Line::default());
+        }
+        has_gap = is_gap;
+        if is_blank {
             continue;
         }
         if is_code {
             lines.push(raw.to_string().cyan().into());
-            has_gap = false;
             continue;
         }
-        let line = without_addresses(raw);
-        let heading = heading(&line);
-        if heading.is_some() && !has_gap {
-            lines.push(Line::default());
-        }
-        has_gap = heading.is_some();
         let style = match heading {
             _ if is_breaking(raw) => Style::new().yellow().bold(),
             Some((level, _)) if Some(level) == top_level => Style::new().cyan().bold(),
@@ -75,7 +79,10 @@ fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
 
 /// Adds text to a line without the marks around code and bold text.
 fn add_marked(line: &mut Line, mut text: &str, style: Style) {
-    while let Some(letter) = text.chars().next() {
+    while !text.is_empty() {
+        // Only what notes were seen to escape, as `\*` in plain text can be meant.
+        let escaped = text.strip_prefix('\\').filter(|rest| rest.starts_with(['[', ']', '_']));
+        text = escaped.unwrap_or(text);
         let between = |mark| {
             let (words, rest) = text.strip_prefix(mark)?.split_once(mark)?;
             (!words.is_empty() && words.trim() == words).then_some((words, rest))
@@ -87,11 +94,51 @@ fn add_marked(line: &mut Line, mut text: &str, style: Style) {
             add_marked(line, words, style.bold());
             text = rest;
         } else {
-            let (letter, rest) = text.split_at(letter.len_utf8());
+            let (letter, rest) = text.split_at(text.ceil_char_boundary(1));
             add(line, letter, style);
             text = rest;
         }
     }
+}
+
+/// Leaves out comments and the tags GitHub would draw. Anything else in angle
+/// brackets is part of the text, as in `<leader>`, and so is all code.
+fn without_html(text: &str) -> String {
+    const TAGS: [&str; 32] = [
+        "a", "b", "br", "center", "details", "div", "em", "h1", "h2", "h3", "h4", "hr", "i", "img",
+        "kbd", "li", "ol", "p", "picture", "source", "strong", "sub", "summary", "sup", "table",
+        "tbody", "td", "th", "thead", "tr", "tt", "ul",
+    ];
+    let through = |text: &str, end: &str| text.find(end).map(|at| at + end.len());
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['<', '`']) {
+        kept.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let ticks = rest.len() - rest.trim_start_matches('`').len();
+        if ticks > 0 {
+            let (mark, code) = rest.split_at(ticks);
+            // Only a block goes on past its line.
+            let code = if ticks < 3 { code.lines().next().unwrap_or_default() } else { code };
+            let end = ticks + through(code, mark).unwrap_or(0);
+            kept.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        let name = rest[1..].trim_start_matches('/').split([' ', '\n', '/', '>']).next();
+        let end = match name {
+            _ if rest.starts_with("<!--") => through(rest, "-->"),
+            Some(name) if TAGS.contains(&name) => through(rest, ">"),
+            _ => None,
+        };
+        match end {
+            None => kept.push('<'),
+            Some(_) if name == Some("br") => kept.push(' '),
+            Some(_) => {}
+        }
+        rest = &rest[end.unwrap_or(1)..];
+    }
+    kept + rest
 }
 
 /// A line with each Markdown link cut to its words.
@@ -138,10 +185,7 @@ mod tests {
     #[test]
     fn headings_have_one_gap_above_and_none_below() {
         let text = "# 1.2\n\n## Fixed\n\n- a\n## Added\n- b\n\n\n# 1.1\n\n- c\n";
-        assert_eq!(
-            read(text, 80),
-            ["1.2", "Fixed", "• a", "", "Added", "• b", "", "1.1", "• c", ""][..9]
-        );
+        assert_eq!(read(text, 80), ["1.2", "Fixed", "• a", "", "Added", "• b", "", "1.1", "• c"]);
     }
 
     #[test]
@@ -151,8 +195,19 @@ mod tests {
         for styled in ["git ".cyan(), "push".cyan(), "not".bold()] {
             assert!(spans.contains(&&styled), "{styled:?} is not in {spans:?}");
         }
-        let odd = "`git' or `hg', a ** b ** c, and **/x";
+        assert_eq!(read("\\[ruff\\] a\\_b", 80), ["[ruff] a_b"]);
+        let odd = "`git' or `hg', a ** b ** c, \\*, and **/x";
         assert_eq!(read(odd, 80), [odd]);
+    }
+
+    #[test]
+    fn html_is_left_out_but_not_code_or_a_name_in_angle_brackets() {
+        let text = "<!-- Release notes generated using\n.github/release.yml -->\n\
+                    <summary>Map <leader>ff<br/>to `<a>`</summary>\n\
+                    <img width=\"891\" alt=\"image\"\nsrc=\"https://a.b/c\" />\n\
+                    ```html\n<img src=\"d\">\n```\n<!-- not closed";
+        let kept = ["Map <leader>ff to <a>", "", "<img src=\"d\">", "<!-- not closed"];
+        assert_eq!(read(text, 80), kept);
     }
 
     #[test]
