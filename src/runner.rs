@@ -234,7 +234,7 @@ impl Runner {
         job.log.read_new();
         if let Some((state, recording)) = job.ending.take_if(|(_, handle)| handle.is_finished()) {
             match recording.join().expect("no panic") {
-                Ok(changes) => job.changes = changes,
+                Ok(changes) => job.changes.extend(changes),
                 Err(error) => {
                     job.log.lines.push(format!("warning: could not tell what changed: {error:#}"));
                 }
@@ -311,9 +311,10 @@ impl Runner {
     /// change.
     pub fn retry(&mut self, i: usize) {
         for j in 0..self.jobs.len() {
-            let job = &self.jobs[j];
+            let job = &mut self.jobs[j];
             if job.state.is_over() && (i == j || job.step.is_check) {
-                self.jobs[j] = Job::new(job.step.clone(), &self.logs);
+                let changes = std::mem::take(&mut job.changes);
+                *job = Job { changes, ..Job::new(job.step.clone(), &self.logs) };
             }
         }
     }
@@ -488,6 +489,24 @@ mod tests {
         assert_eq!(changes, ["2 → 3"]);
         let all: Vec<_> = runner.saved.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
+    }
+
+    #[test]
+    fn a_step_run_again_keeps_what_it_changed_the_first_time() {
+        let sandbox = Sandbox::new();
+        fs::write(sandbox.dir.path().join("list"), "jq 1\nfd 1\n").unwrap();
+        let mut runner = sandbox.runner(
+            "[tool]\nversions = 'cat $D/list'\n\
+             update = 'if grep -q \"jq 2\" $D/list; then echo jq 2; echo fd 2; \
+             else echo jq 2; echo fd 1; fi >$D/new; mv $D/new $D/list; grep -q \"fd 2\" $D/list'",
+        );
+        tick_until(&mut runner, Runner::is_done);
+        assert_eq!(runner.jobs[0].state, State::Failed);
+        runner.retry(0);
+        tick_until(&mut runner, Runner::is_done);
+        assert_eq!(runner.jobs[0].state, State::Passed);
+        let changes: Vec<_> = runner.changes().map(|c| c.name.as_str()).collect();
+        assert_eq!(changes, ["jq", "fd"]);
     }
 
     #[test]
