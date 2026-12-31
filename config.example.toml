@@ -1,5 +1,6 @@
 # A table for each tool to follow. Keep the ones you use, and add your own.
 # Any that a machine doesn't have are skipped, so one file can serve several.
+# https://github.com/dobsontom/lately#configuration describes every option.
 
 [brew]
 versions = "brew list --versions $(brew list --installed-on-request)"

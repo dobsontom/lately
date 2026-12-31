@@ -1,5 +1,3 @@
-//! The changes, newest first, beside what the selected one brought.
-
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -24,17 +22,13 @@ const REST: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub struct ChangesView {
-    /// The change's place in the news, which holds while newer ones arrive. None
-    /// for the newest.
     pub selected: Option<usize>,
-    /// The change last shown.
     open: Option<usize>,
-    /// When a key last changed the selection.
     moved: Option<Instant>,
     list: ListState,
     notes: TextPane,
-    /// The last notes shown, by their change and width, since laying out long ones
-    /// takes a few milliseconds.
+    /// Kept between frames, since the longest notes take a few milliseconds to lay
+    /// out.
     laid_out: Option<(usize, usize, Vec<Line<'static>>)>,
     pub filter: String,
 }
@@ -49,7 +43,6 @@ impl ChangesView {
         self.selected.filter(|i| shown.contains(i)).or(shown.first().copied())
     }
 
-    /// Newest first.
     fn shown(&self, news: &News) -> Vec<usize> {
         let filter = self.filter.to_lowercase();
         let matches = |change: &Change| {
@@ -71,7 +64,6 @@ impl ChangesView {
         }
     }
 
-    /// An error is for the user to read.
     pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Result<(), String> {
         if self.notes.press(key) {
             return Ok(());
@@ -123,7 +115,6 @@ impl ChangesView {
         Ok(())
     }
 
-    /// Returns whether there is more to type.
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
         self.moved = Some(Instant::now());
         match key.code {
@@ -143,7 +134,6 @@ impl ChangesView {
         true
     }
 
-    /// The keys worth offering now, the most useful first.
     pub fn hints(&self, news: &News) -> Vec<Hint> {
         let mut hints = Vec::new();
         if news.items.is_empty() {

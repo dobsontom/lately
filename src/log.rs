@@ -1,5 +1,3 @@
-//! A step's log file, read as it grows.
-
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -35,13 +33,11 @@ impl Log {
         }
     }
 
-    /// Adds what the command did not print, below even an unfinished last line.
     pub fn add(&mut self, text: &str) {
         self.lines = self.all_lines().chain(text.lines().map(Into::into)).collect();
         self.partial.clear();
     }
 
-    /// The last line too, while it is still being written.
     pub fn all_lines(&self) -> impl Iterator<Item = String> {
         let partial = (!self.partial.is_empty()).then(|| clean_line(&self.partial));
         self.lines.iter().cloned().chain(partial)

@@ -1,6 +1,3 @@
-//! Every change seen, with its release notes, and what they mean for the user's
-//! config, all looked for in the background.
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -15,16 +12,15 @@ use crate::notes::{self, Notes};
 use crate::versions::{self, Versions};
 
 const AT_ONCE: usize = 8;
-/// How many unread changes are checked for breaking ones before being opened.
+/// How many unread changes have their notes fetched before they are opened, to
+/// mark the breaking ones.
 const AHEAD: usize = 20;
 
 type Answer<T> = Arc<OnceLock<Result<T, String>>>;
 
-/// Something fetched in the background, once it is asked for.
 pub struct Pending<T>(Option<Answer<T>>);
 
 impl<T> Pending<T> {
-    /// None until it is here, or could not be had.
     pub fn get(&self) -> Option<&Result<T, String>> {
         self.0.as_ref()?.get()
     }
@@ -45,7 +41,7 @@ impl Item {
         Item { change, notes: Pending(None), explanation: Pending(None) }
     }
 
-    /// Something new here has nothing of the user's to break.
+    /// Something newly installed has nothing of the user's to break.
     pub fn can_break(&self) -> bool {
         self.change.old.is_some() && self.change.new.is_some()
     }
@@ -59,7 +55,6 @@ pub struct News {
     pub config: &'static Config,
     pub store: &'static Store,
     looking: Vec<(&'static str, JoinHandle<Result<()>>)>,
-    /// Why the last look at a tool failed, by its name.
     pub failures: BTreeMap<&'static str, String>,
     /// Oldest first, so a place in it holds while more arrive.
     pub items: Vec<Item>,
@@ -67,7 +62,6 @@ pub struct News {
 }
 
 impl News {
-    /// Starts with the changes seen before, and looks for more.
     pub fn load(config: &'static Config, store: &'static Store) -> News {
         let mut news = News {
             config,
@@ -84,7 +78,6 @@ impl News {
         news
     }
 
-    /// Records what differs in a tool from the last look at it.
     pub fn look_at(&mut self, tool: &'static Tool) {
         self.failures.remove(tool.name.as_str());
         if !tool.is_followed() {
@@ -108,7 +101,6 @@ impl News {
         self.looking.iter().any(|(name, _)| *name == tool)
     }
 
-    /// Waits for every look to be over.
     pub fn wait(&mut self) {
         self.end_looks(|_| true);
     }
@@ -126,13 +118,11 @@ impl News {
         self.reload();
     }
 
-    /// Takes in the changes recorded since.
     pub fn reload(&mut self) {
         let new = self.store.history().into_iter().skip(self.items.len());
         self.items.extend(new.map(Item::new));
     }
 
-    /// How many packages are followed, and from how many tools.
     pub fn following(&self) -> (usize, usize) {
         let mut installed = self.store.installed().unwrap_or_default();
         installed.retain(|tool, _| self.config.tool(tool).is_some());
@@ -143,26 +133,22 @@ impl News {
         self.first_unread..self.items.len()
     }
 
-    /// Marks everything up to now as read, for the next time.
     pub fn mark_read(&self) -> Result<()> {
         self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
     }
 
-    /// The unread changes to check for breaking ones, newest first.
     fn ahead(&self) -> impl Iterator<Item = usize> {
         self.unread().rev().filter(|&i| self.items[i].can_break()).take(AHEAD)
     }
 
-    /// Those whose notes are not here yet.
     pub fn checking(&self) -> impl Iterator<Item = usize> {
         self.ahead().filter(|&i| self.items[i].notes.get().is_none())
     }
 
-    /// Takes in what has arrived, and starts on more.
     pub fn tick(&mut self) {
         self.end_looks(JoinHandle::is_finished);
         let mut unasked: Vec<usize> = self.ahead().collect();
-        // Those kept from last time need no room.
+        // Notes kept from last time need no request, so they don't count.
         unasked.retain(|&i| !self.has_kept(i));
         let fetching = self.items.iter().filter(|item| item.notes.is_waiting()).count();
         for i in unasked.into_iter().take(AT_ONCE.saturating_sub(fetching)) {
@@ -170,7 +156,6 @@ impl News {
         }
     }
 
-    /// Whether a change's notes are here already, or were kept from last time.
     pub fn has_kept(&mut self, i: usize) -> bool {
         let Item { change, notes, .. } = &mut self.items[i];
         if notes.0.is_none() {
@@ -180,14 +165,12 @@ impl News {
         notes.0.is_some()
     }
 
-    /// Asks for a change's notes, unless they have been asked for already.
     pub fn fetch(&mut self, i: usize) -> Answer<Notes> {
         let Item { change, notes, .. } = &mut self.items[i];
         let (config, change) = (self.config, change.clone());
         Arc::clone(notes.0.get_or_insert_with(|| start(move || notes::fetch(config, &change))))
     }
 
-    /// Asks what a change means for the user's config, once its notes are here.
     pub fn explain(&mut self, i: usize) {
         let notes = self.fetch(i);
         let (config, change) = (self.config, self.items[i].change.clone());

@@ -1,5 +1,3 @@
-//! What was installed at the last look, and every change seen since the first.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -17,11 +15,8 @@ pub struct Change {
     pub time: Timestamp,
     pub tool: String,
     pub name: String,
-    /// None for something newly installed.
     pub old: Option<String>,
-    /// None for something removed.
     pub new: Option<String>,
-    /// How many commits a git clone moved by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commits: Option<usize>,
 }
@@ -36,7 +31,6 @@ impl Change {
         }
     }
 
-    /// What the change amounts to, since commit hashes alone say nothing.
     pub fn summary(&self) -> String {
         match self.commits {
             Some(1) => "1 commit".into(),
@@ -46,7 +40,6 @@ impl Change {
     }
 }
 
-/// The files kept between runs.
 pub struct Store {
     dir: PathBuf,
 }
@@ -61,8 +54,6 @@ impl Store {
         self.dir.join(name)
     }
 
-    /// Compares a tool's versions with the last ones seen, and saves both them
-    /// and the differences. A tool seen for the first time has none.
     pub fn record(&self, tool: &Tool, now: &Versions) -> Result<()> {
         let lock = File::create(self.dir.join("lock"))?;
         lock.lock()?;
@@ -72,8 +63,8 @@ impl Store {
             return Ok(());
         }
         let changes = before.map(|before| differences(tool, &before, now)).unwrap_or_default();
-        // Written before the changes are, since a full disk that took them but not
-        // this would have every later look record them again.
+        // Written before the changes, since if they fitted on a full disk and this
+        // did not, every later look would record them again.
         let path = self.dir.join("installed.json");
         let unfinished = path.with_extension("json.new");
         fs::write(&unfinished, serde_json::to_string_pretty(&installed)?)
@@ -105,7 +96,6 @@ impl Store {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
-    /// Every change, oldest first.
     pub fn history(&self) -> Vec<Change> {
         fs::read_to_string(self.dir.join("history.jsonl"))
             .unwrap_or_default()
@@ -114,7 +104,6 @@ impl Store {
             .collect()
     }
 
-    /// The time of the newest change already read.
     pub fn seen(&self) -> Option<Timestamp> {
         fs::read_to_string(self.dir.join("seen")).ok()?.trim().parse().ok()
     }
@@ -125,7 +114,6 @@ impl Store {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
-    /// When the check after an update last passed.
     pub fn checked(&self) -> Option<Timestamp> {
         fs::read_to_string(self.dir.join("checked")).ok()?.trim().parse().ok()
     }

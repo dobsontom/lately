@@ -1,5 +1,5 @@
-//! config.toml: a table for each tool to follow, and one for settings. Nothing
-//! else in the program knows any tool by name.
+//! A tool's own needs go in its table of config.toml, not in code. The README
+//! describes each option.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,22 +14,15 @@ const SETTINGS: &str = "settings";
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// The most columns and rows the interface takes up.
     pub width: Option<u16>,
     pub height: Option<u16>,
-    /// The background of the selected row. None swaps the text and background,
-    /// which can be read in any theme.
+    /// None swaps the text and background, which can be read in any theme.
     #[serde(deserialize_with = "colour")]
     pub highlight: Option<Color>,
-    /// A command that fails where something installed no longer works, run after
-    /// every update.
     pub check: Option<String>,
-    /// Warnings with any of these in them are left in the log.
     #[serde(deserialize_with = "one_or_many")]
     pub hide: Vec<String>,
-    /// A command that answers a prompt, such as a language model's own.
     pub explain: Option<String>,
-    /// Folders of the user's config, in git repos, for `explain` to read.
     #[serde(deserialize_with = "one_or_many")]
     pub config: Vec<String>,
 }
@@ -37,10 +30,8 @@ pub struct Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Package {
-    /// These two in place of the tool's.
     pub source: Option<String>,
     pub changelog: Option<String>,
-    /// What the user's config calls it, where that is not its name.
     pub config_name: Option<String>,
 }
 
@@ -49,39 +40,24 @@ pub struct Package {
 pub struct Tool {
     #[serde(skip)]
     pub name: String,
-    /// A command listing what is installed.
     pub versions: Option<String>,
-    /// Globs matching git clones, each followed by its commit.
     #[serde(deserialize_with = "one_or_many")]
     pub clones: Vec<String>,
-    /// An address, or a command printing one, that leads to a package's GitHub
-    /// repo, with `{name}` for the package.
     pub source: Option<String>,
-    /// The file in a package's repo to read for release notes, with `{version}`
-    /// for the new version.
     pub changelog: Option<String>,
-    /// A command that updates everything the tool has.
     pub update: Option<String>,
-    /// What the update does, in a few words.
     pub about: Option<String>,
-    /// The tools whose updates have to be over before this one's starts, or that
-    /// this one is looked at again after, where it has none.
     #[serde(deserialize_with = "one_or_many")]
     pub after: Vec<String>,
-    /// Whether the update is safe to stop half way.
     #[serde(default = "yes")]
     pub can_cancel: bool,
-    /// A shell test that has to pass for the tool to be used.
     pub when: Option<String>,
-    /// Exceptions for single packages.
     pub package: BTreeMap<String, Package>,
-    /// Whether this is the `check` from the settings, which runs after the rest.
     #[serde(skip)]
     pub is_check: bool,
 }
 
 impl Tool {
-    /// Whether there is anything to compare between looks.
     pub fn is_followed(&self) -> bool {
         self.versions.is_some() || !self.clones.is_empty()
     }
@@ -103,7 +79,6 @@ impl Tool {
 
 #[derive(Debug, Default)]
 pub struct Config {
-    /// In the order the file has them.
     pub tools: Vec<Tool>,
     pub settings: Settings,
 }
@@ -119,7 +94,7 @@ impl Config {
             if !tool.is_followed() && tool.update.is_none() {
                 bail!("[{}] needs `versions`, `clones`, or `update`", tool.name);
             }
-            // Only those above it, so that none can wait for each other.
+            // Only those above it, so that no two can wait for each other.
             let is_above = |name: &str| config.tools[..i].iter().any(|tool| tool.name == name);
             if let Some(other) = tool.after.iter().find(|name| !is_above(name)) {
                 bail!("[{}] runs after `{other}`, which has to be above it", tool.name);

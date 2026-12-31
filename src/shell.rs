@@ -1,5 +1,3 @@
-//! Running the config's commands.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -9,20 +7,18 @@ use anyhow::{Context, Result, bail};
 
 use crate::text::clean;
 
-/// A command line for `sh`, with nothing to read. git would otherwise ask for a
-/// password on the terminal itself, over whatever is drawn there.
+/// git would otherwise ask for a password on the terminal itself, over whatever is
+/// drawn there.
 pub fn shell(command: &str) -> Command {
     let mut shell = Command::new("sh");
     shell.args(["-c", command]).stdin(Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
     shell
 }
 
-/// What a command prints, or what it complained of where it fails.
 pub fn capture(command: &mut Command) -> Result<String> {
     answer(command, "")
 }
 
-/// The same for a command that is sent something to read.
 pub fn answer(command: &mut Command, input: &str) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
@@ -55,8 +51,8 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     capture(Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0"))
 }
 
-/// Puts a package's name in a command or an address. The name comes from what a
-/// command printed, so one that could mean something to a shell is refused.
+/// The name comes from what a command printed, so one that could mean something to
+/// a shell is refused.
 pub fn fill(template: &str, name: &str) -> Result<String> {
     let is_plain = |c: char| c.is_alphanumeric() || "@/._+:~-".contains(c);
     if template.contains("{name}") && !name.chars().all(is_plain) {
@@ -65,8 +61,8 @@ pub fn fill(template: &str, name: &str) -> Result<String> {
     Ok(template.replace("{name}", name))
 }
 
-/// Whether the program a command line starts with is installed. A line that
-/// starts with anything but a plain name is given the benefit of the doubt.
+/// A command that starts with anything but a plain name gets the benefit of the
+/// doubt.
 pub fn is_installed(command: &str) -> bool {
     let program = command.split_whitespace().next().unwrap_or_default();
     program.contains(['=', '$', '(', '\'', '"', '`', ';', '|', '&', '{'])

@@ -1,5 +1,3 @@
-//! What an update did, as lines for the interface, the terminal, or a pipe.
-
 use std::fmt::Display;
 use std::io::Write;
 
@@ -36,8 +34,8 @@ pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
     print_warnings(news);
 }
 
-/// Prints a line, or goes on without it. An update has to end its steps and
-/// record what they did even where nothing more can be written.
+/// Not `println!`, which can panic: an update has to end its steps and record what
+/// they did even where nothing more can be written.
 pub fn say(line: impl Display) {
     let _ = writeln!(anstream::stdout(), "{line}");
 }
@@ -48,7 +46,6 @@ pub fn print_warnings(news: &News) {
     }
 }
 
-/// The whole run: what needs attention, and then what changed.
 pub fn run_lines(
     runner: &Runner,
     news: &News,
@@ -105,7 +102,6 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
     Some(if job.state == State::Failed { text.red() } else { text.yellow() }.bold().into())
 }
 
-/// The end of a failed step's log, or the warnings in any other's.
 fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
     if job.state != State::Failed {
         return job.notices.iter().cloned().map(log_line).collect();
@@ -129,7 +125,6 @@ pub fn log_line(line: String) -> Line<'static> {
     Span::styled(line, style).into()
 }
 
-/// What a failed check might be down to.
 pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
     if job.suspects.is_empty() {
         return Vec::new();
@@ -191,7 +186,6 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
     Line::from(vec![verdict.bold(), time.dim()])
 }
 
-/// Whether a finished run left nothing to read.
 pub fn all_quiet(runner: &Runner) -> bool {
     let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
     runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))

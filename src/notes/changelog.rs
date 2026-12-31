@@ -1,8 +1,5 @@
-//! Finding a version range in a project's changelog file.
-
 use super::version::Version;
 
-/// Whether a file at the top of a repo looks like its changelog.
 pub fn is_changelog(file: &str) -> bool {
     let stem = file.split('.').next().unwrap_or_default().to_lowercase().replace(['-', '_'], "");
     matches!(
@@ -11,8 +8,6 @@ pub fn is_changelog(file: &str) -> bool {
     )
 }
 
-/// What a changelog says after `old`, up to and including `new`. None where no
-/// heading names a version in that range.
 pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let line = |i: usize| lines.get(i).copied().unwrap_or_default();
@@ -37,13 +32,12 @@ pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
     Some(lines[start?..].join("\n"))
 }
 
-/// Whether a release's notes open with a heading of their own for its version.
 pub fn is_titled(text: &str, version: &Version) -> bool {
     let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     level(first) > 0 && self::version(first).as_ref() == Some(version)
 }
 
-/// Whether a line starts or ends a block of code, which can be in a bullet.
+/// A block of code can start in a bullet.
 pub fn is_fence(line: &str) -> bool {
     line.trim_start_matches([' ', '\t', '-', '*']).starts_with("```")
 }
@@ -52,8 +46,8 @@ fn level(line: &str) -> usize {
     line.bytes().take_while(|&byte| byte == b'#').count()
 }
 
-/// Marked as one, or a short line on its own that is no bullet and no sentence. A
-/// line of a wrapped paragraph can name an older version too.
+/// A heading with no `#` has to be on its own, since a line of a wrapped paragraph
+/// can name an older version too.
 fn is_heading(before: &str, line: &str, after: &str) -> bool {
     const MARKS: [char; 6] = [' ', '\t', '-', '*', '=', '~'];
     let is_alone = before.trim().is_empty() && (after.is_empty() || after.starts_with(MARKS));
@@ -65,7 +59,7 @@ fn is_heading(before: &str, line: &str, after: &str) -> bool {
 
 /// The newest on a line counts, as in "CHANGES FROM 3.8a TO 3.8b".
 fn version(line: &str) -> Option<Version> {
-    // A Markdown link's address can hold the previous version too.
+    // A link's address is part of the same word, which the filter below would drop.
     let line = line.split("](").next().unwrap_or(line);
     line.split_whitespace()
         // The dot after a list's number is not a version's.

@@ -1,5 +1,3 @@
-//! Update your tools, and see what changed and whether it matters to you.
-
 mod config;
 mod explain;
 mod history;
@@ -38,7 +36,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Action>,
 
-    /// Show only the changes to packages with this in their name.
+    /// Show only one tool's changes, or those to packages with this in their name.
     name: Option<String>,
 
     /// The config to read, in place of ~/.config/lately/config.toml.
@@ -63,7 +61,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Returns whether everything it ran passed.
 fn run(cli: Cli) -> Result<bool> {
     let is_update = matches!(cli.command, Some(Action::Update));
     let path = cli.config.clone().unwrap_or_else(paths::config_file);
@@ -92,7 +89,6 @@ fn run(cli: Cli) -> Result<bool> {
     Ok(update_plainly(news, runner))
 }
 
-/// Writes the example config where there is none, and returns whether it did.
 fn write_starter(path: &Path) -> Result<bool> {
     let write = || {
         fs::create_dir_all(path.parent().unwrap_or(path))?;
@@ -110,15 +106,14 @@ fn load_config(path: &Path) -> Result<Config> {
     let text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     let config = Config::parse(&text).with_context(|| format!("in {}", path.display()))?;
-    // Its commands run from its own folder, so they can name scripts beside it,
-    // and never pick up settings from wherever this was started.
+    // Its commands run from the folder it is really in, past any symlink, so they
+    // can name scripts beside it, and never pick up settings from wherever this was
+    // started.
     let file = path.canonicalize()?;
     env::set_current_dir(file.parent().unwrap_or(&file))?;
     Ok(config)
 }
 
-/// Without a terminal: every unread change, or the last to one package with its
-/// release notes.
 fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
     news.wait();
     report::print_warnings(&news);
@@ -135,11 +130,10 @@ fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// With no terminal to draw on: each step as it ends, and then what they did.
 fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const FAILURE_LINES: usize = 40;
     const TICK: Duration = Duration::from_millis(20);
-    /// How long to wait to hear whether anything it brought breaks.
+    /// How long to wait to find out if any of the changes are breaking.
     const NOTES_WAIT: Duration = Duration::from_secs(5);
     let mut left: Vec<usize> = (0..runner.jobs.len()).collect();
     while !left.is_empty() {

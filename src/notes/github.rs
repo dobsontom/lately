@@ -1,5 +1,3 @@
-//! Reading a project's releases, files, and commits from GitHub.
-
 use std::env;
 use std::path::Path;
 use std::process::Command;
@@ -30,18 +28,15 @@ pub struct Release {
 pub struct Repo(String);
 
 impl Repo {
-    /// The repo a text is most likely about: the one with the package's name, or
-    /// else the first to be mentioned.
     pub fn mentioned_in(text: &str, package: &str) -> Option<Repo> {
         let plain = |name: &str| name.to_lowercase().replace(['-', '_', '.'], "");
-        // A package URL, the standard way to name a package from anywhere.
+        // How a purl, or package URL, names a repo.
         let text = text.replace("pkg:github/", "https://github.com/");
         let repos: Vec<Repo> = text.split("github.com").skip(1).filter_map(Repo::parse).collect();
         let named = repos.iter().find(|repo| plain(repo.name()) == plain(package));
         named.or(repos.first()).cloned()
     }
 
-    /// From what follows `github.com` in an address.
     fn parse(path: &str) -> Option<Repo> {
         // Paths of GitHub's own, and the one owner whose repos hold other
         // projects' packages.
@@ -74,12 +69,10 @@ impl Repo {
         Ok(refs.lines().filter_map(|line| Some(line.split_once("refs/tags/")?.1.into())).collect())
     }
 
-    /// The newest first.
     pub fn releases(&self, count: usize) -> Result<Vec<Release>> {
         api(&format!("repos/{}/releases?per_page={count}", self.0))
     }
 
-    /// The names of the files at the top of the repo.
     pub fn files(&self, tag: &str) -> Result<Vec<String>> {
         let tag = tag.replace('+', "%2B");
         let entries: Vec<Value> = api(&format!("repos/{}/contents?ref={tag}", self.0))?;
@@ -92,7 +85,6 @@ impl Repo {
         Ok((text, format!("{}/blob/{tag}/{path}", self.url())))
     }
 
-    /// The first line of each commit between two tags, newest first.
     pub fn commits(&self, old: &str, new: &str) -> Result<Vec<String>> {
         let comparison: Value = api(&format!("repos/{}/compare/{old}...{new}", self.0))?;
         let commits = comparison["commits"].as_array().into_iter().flatten().rev();
@@ -108,7 +100,6 @@ fn api<T: DeserializeOwned>(path: &str) -> Result<T> {
     serde_json::from_str(&answer).with_context(|| format!("GitHub's answer for {path}"))
 }
 
-/// Any address, with nothing of the user's sent along but to GitHub's API.
 pub fn get(url: &str) -> Result<String> {
     let mut request = agent().get(url);
     if url.starts_with(API)
@@ -146,8 +137,7 @@ fn agent() -> &'static Agent {
     })
 }
 
-/// From the environment, or from GitHub's own command line tool if it is signed
-/// in. Everything here is public, so having none only lowers the hourly limit.
+/// Everything read here is public, so having none only lowers the hourly limit.
 fn token() -> Option<&'static str> {
     static TOKEN: OnceLock<Option<String>> = OnceLock::new();
     let find = || {

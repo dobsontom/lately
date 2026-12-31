@@ -1,6 +1,3 @@
-//! Reading what commands print, breaking lines to fit, and putting times into
-//! words.
-
 use std::time::Duration;
 
 use anstream::adapter::strip_str;
@@ -9,8 +6,6 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, StyledGrapheme};
 
-/// What a terminal would leave on the line: no escape sequences, and only what
-/// follows the last carriage return.
 pub fn clean_line(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let text = text.trim_end_matches('\r');
@@ -22,8 +17,6 @@ pub fn clean(text: &str) -> String {
     text.lines().map(|line| clean_line(line.as_bytes())).collect::<Vec<_>>().join("\n")
 }
 
-/// The colour of a line worth showing even when its step passes. Everything else
-/// a command prints stays in its log.
 pub fn notice(line: &str) -> Option<Color> {
     let (word, _) = line.split_once([':', ' '])?;
     match word {
@@ -33,8 +26,6 @@ pub fn notice(line: &str) -> Option<Color> {
     }
 }
 
-/// The line broken to fit, inside a word only where that alone is too long. What
-/// follows the first break is set in by `indent`.
 pub fn wrap(line: Line<'static>, indent: usize, width: usize) -> Vec<Line<'static>> {
     if line.width() <= width {
         return vec![line];
@@ -75,7 +66,6 @@ pub fn duration(time: Duration) -> String {
     }
 }
 
-/// How long ago in words, or else its date.
 pub fn age(time: Timestamp) -> String {
     const RECENT: SignedDuration = SignedDuration::from_mins(15);
     let day = time.to_zoned_datetime(TimeZone::system()).date();

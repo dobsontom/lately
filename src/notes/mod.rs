@@ -1,5 +1,3 @@
-//! What a project says changed between two versions.
-
 mod breaking;
 mod changelog;
 mod github;
@@ -24,7 +22,7 @@ use github::{Release, Repo};
 use version::{Version, prefix};
 
 const MAX_LENGTH: usize = 60_000;
-/// Fewer letters than this in a release says no more than where to look.
+/// A release with fewer letters than this only says where to look.
 const TOO_FEW: usize = 80;
 /// With this many in the releases, a changelog is not worth another request.
 const ENOUGH: usize = 1000;
@@ -33,18 +31,15 @@ const NEWEST: usize = 10;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notes {
     pub text: String,
-    /// Where to read them in a browser.
     pub url: String,
     pub is_breaking: bool,
 }
 
-/// The notes kept from last time.
 pub fn kept(config: &Config, change: &Change) -> Option<Notes> {
     let file = cache_file(config.tool(&change.tool)?, change);
     serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
 }
 
-/// The same, or else found and kept.
 pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
     if let Some(notes) = kept(config, change) {
         return Ok(notes);
@@ -60,8 +55,8 @@ pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
     Ok(notes)
 }
 
-/// Named for everything the notes depend on, so changing where the config finds
-/// them, or this program, fetches them again.
+/// Named for all that the notes depend on, so a change to where the config finds
+/// them, or a new release of this program, fetches them again.
 fn cache_file(tool: &Tool, change: &Change) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     let name = &change.name;
@@ -90,10 +85,9 @@ fn find(tool: &Tool, change: &Change) -> Result<Notes> {
 }
 
 fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<(String, String)> {
-    // With nothing before it, the newest commit alone.
     let range = change.old.as_ref().map_or(format!("{new}^!"), |old| format!("{old}..{new}"));
     let text = shell::git(clone, &["log", "--format=%s", &range])?;
-    // One made here has no remote.
+    // This fails for a repo made on this machine, which has no remote.
     let remote = shell::git(clone, &["ls-remote", "--get-url"])
         .unwrap_or_else(|_| clone.display().to_string());
     let url = match (Repo::mentioned_in(&remote, &change.name), &change.old) {
@@ -104,7 +98,6 @@ fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<(String, Strin
     Ok((text, url))
 }
 
-/// Where a browser finds a remote, without any user or token in its address.
 fn web_address(remote: &str) -> String {
     match remote.split_once('@') {
         Some((user, rest)) if user.contains("://") => format!("https://{rest}"),
@@ -143,8 +136,8 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
         return Ok((text, url));
     }
 
-    // A hundred only where ten fall short, since each lists all its files, and a
-    // hundred can be many megabytes.
+    // A hundred only where ten fall short: each release lists all its files, so a
+    // hundred can be several megabytes.
     let mut releases = newest?;
     let reaches_back = releases.iter().any(|release| Some(&*release.tag_name) == old_tag);
     if releases.len() == NEWEST && !reaches_back {
@@ -195,8 +188,6 @@ fn repo(tool: &Tool, package: &str) -> Result<Repo> {
     repo.with_context(|| format!("`{source}` leads to no GitHub repo"))
 }
 
-/// The tags to compare: the last at or before `old`, or before the installed
-/// version where there is no `old`, and the installed version's own.
 fn ends<'a>(
     tags: &'a [String],
     package: &str,
@@ -217,7 +208,6 @@ fn ends<'a>(
     Some((old_tag.map(|(.., tag)| tag), new_tag))
 }
 
-/// Whether a release is one that the change went through.
 fn is_passed(release: &Release, old: &Version, new_tag: &str, new: &Version) -> bool {
     let version = Version::parse(&release.tag_name);
     let is_between = !release.prerelease
@@ -246,7 +236,6 @@ fn body(release: &Release) -> &str {
     release.body.as_deref().unwrap_or_default()
 }
 
-/// How many letters a text has, leaving out its links.
 fn letters(text: &str) -> usize {
     text.split_whitespace()
         .filter(|word| !word.contains("://"))
@@ -258,7 +247,6 @@ fn letters(text: &str) -> usize {
 mod tests {
     use super::*;
 
-    /// The ends found among a repo's tags, and the releases between them.
     fn passed<'a>(
         tags: &[&'a str],
         package: &str,

@@ -1,5 +1,3 @@
-//! The interface.
-
 mod changes;
 mod markdown;
 mod run;
@@ -27,7 +25,6 @@ use widgets::{Hint, pane, spinner};
 const TICK: Duration = Duration::from_millis(80);
 /// Shorter, since each step waits for a tick to see that the last one ended.
 const RUN_TICK: Duration = Duration::from_millis(20);
-/// How much of a failed step's log is left in the terminal.
 const FAILURE_LINES: usize = 12;
 
 const RUN_HELP: &[Hint] = &[
@@ -55,7 +52,6 @@ enum View {
     Changes,
 }
 
-/// What the footer says in place of the keys, and so what the next key answers.
 #[derive(Default, PartialEq)]
 enum Prompt {
     #[default]
@@ -69,7 +65,6 @@ enum Prompt {
 #[derive(PartialEq)]
 enum Quit {
     No,
-    /// Cancelling what can be, and waiting for the rest.
     Stopping,
     Now,
 }
@@ -80,15 +75,12 @@ pub struct App {
     run: RunView,
     view: View,
     has_read: bool,
-    /// Whether a key has been pressed. Until then, an update with nothing to read
-    /// closes by itself.
     is_used: bool,
     prompt: Prompt,
     quit: Quit,
 }
 
 impl App {
-    /// Shows the changes, or an update that is under way.
     pub fn new(news: News, runner: Runner, filter: String) -> App {
         let view = if runner.is_done() { View::Changes } else { View::Run };
         App {
@@ -103,7 +95,6 @@ impl App {
         }
     }
 
-    /// Returns whether everything it ran passed.
     pub fn open(mut self) -> Result<bool> {
         ratatui::run(|terminal| self.event_loop(terminal))?;
         if self.has_read {
@@ -134,7 +125,7 @@ impl App {
                 return Ok(());
             }
             terminal.draw(|frame| self.draw(frame))?;
-            // Every key pressed by the end of the wait, which the first cuts short.
+            // After the first key, takes any others already waiting before it draws.
             let mut wait = if is_over { TICK } else { RUN_TICK };
             while event::poll(wait)? {
                 wait = Duration::ZERO;
@@ -180,7 +171,6 @@ impl App {
         }
     }
 
-    /// An error is for the user to read.
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
         match (key.code, self.view) {
             (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
@@ -345,7 +335,8 @@ impl App {
     }
 }
 
-/// As many of the keys as there is room for, with the last two always there.
+/// Drops hints from the end where there is no room, so callers put the most useful
+/// first.
 fn fit_hints(mut hints: Vec<Hint>, width: usize) -> Line<'static> {
     let line = |hints: &[Hint]| {
         let last = [("?", "all keys"), ("q", "quit")];

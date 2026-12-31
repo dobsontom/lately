@@ -1,5 +1,5 @@
 {
   // dist writes it, and fails a release if it has changed.
   "ignorePatterns": [".github/workflows/release.yml"],
-  "proseWrap": "always", // override (default: "preserve")
+  "proseWrap": "always",
 }

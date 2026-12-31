@@ -1,5 +1,4 @@
-//! Release notes and answers as lines to read. Most are Markdown, but any plain
-//! text has to come through whole.
+//! Most notes are Markdown, but plain text has to come through whole.
 
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -10,8 +9,7 @@ use crate::versions::short;
 
 const GITHUB: &str = "https://github.com/";
 
-/// Wraps by itself, since a paragraph cannot indent what it wraps. `home` is any
-/// address in the project's own repo.
+/// Wraps by itself, since ratatui's `Paragraph` cannot indent what it wraps.
 pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
     let text = without_html(text);
     let mut is_code = false;
@@ -52,8 +50,8 @@ pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// Leaves out comments and the tags GitHub would draw. Anything else in angle
-/// brackets is part of the text, as in `<leader>`, and so is all code.
+/// Drops only the tags common in notes, since anything else in angle brackets is
+/// part of the text, as in `<leader>`.
 fn without_html(text: &str) -> String {
     const TAGS: [&str; 32] = [
         "a", "b", "br", "center", "details", "div", "em", "h1", "h2", "h3", "h4", "hr", "i", "img",
@@ -69,7 +67,7 @@ fn without_html(text: &str) -> String {
         let ticks = rest.len() - rest.trim_start_matches('`').len();
         if ticks > 0 {
             let (mark, code) = rest.split_at(ticks);
-            // Only a block goes on past its line.
+            // Inline code can wrap, but an unmatched backtick would run on to the next.
             let code = if ticks < 3 { code.lines().next().unwrap_or_default() } else { code };
             let end = ticks + through(code, mark).unwrap_or(0);
             kept.push_str(&rest[..end]);
@@ -92,7 +90,6 @@ fn without_html(text: &str) -> String {
     kept + rest
 }
 
-/// A line with each Markdown link cut to its words.
 fn without_addresses(line: &str) -> String {
     let mut parts = line.split("](");
     let mut out = parts.next().unwrap_or_default().to_string();
@@ -108,7 +105,6 @@ fn without_addresses(line: &str) -> String {
     out
 }
 
-/// A line with its commits, pull requests, and issues as GitHub shows them.
 fn shortened(line: &str, home: &str) -> String {
     let mut out = String::new();
     for word in line.split_inclusive([' ', '(', '[']) {
@@ -126,8 +122,6 @@ fn shortened(line: &str, home: &str) -> String {
     out
 }
 
-/// The repo and number in the address of an issue or a pull request, and what
-/// follows it. None for one that goes on to a comment or a file.
 fn issue(word: &str) -> Option<(&str, &str, &str)> {
     let path = word.strip_prefix(GITHUB)?;
     let (repo, rest) = path.split_once("/pull/").or_else(|| path.split_once("/issues/"))?;
@@ -136,14 +130,12 @@ fn issue(word: &str) -> Option<(&str, &str, &str)> {
     (!number.is_empty() && !after.starts_with(['/', '#', '?'])).then_some((repo, number, after))
 }
 
-/// Its level and its words.
 fn heading(line: &str) -> Option<(usize, &str)> {
     let words = line.trim_start_matches('#');
     let level = line.len() - words.len();
     (level > 0).then_some((level, words.strip_prefix(' ')?))
 }
 
-/// A line's text broken to fit beside its indent and its bullet or number.
 fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let text = line.trim_start();
     let marker = text.split(' ').next().unwrap_or_default();
@@ -162,7 +154,6 @@ fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     wrap(line, indent, width)
 }
 
-/// Adds text to a line without the marks around code and bold text.
 fn add_marked(line: &mut Line, mut text: &str, style: Style) {
     while !text.is_empty() {
         // Only the escapes common in notes, as `\*` in plain text can be meant.

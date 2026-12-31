@@ -1,5 +1,3 @@
-//! Runs each tool's update once those it waits for are over, and follows it.
-
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::mem;
@@ -19,7 +17,6 @@ use crate::news::News;
 use crate::text::notice;
 use crate::{shell, versions};
 
-/// How long after a cancel each signal goes out.
 const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
     (Duration::ZERO, Signal::INT),
     (Duration::from_secs(3), Signal::TERM),
@@ -28,7 +25,6 @@ const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
-    /// Not asked to run yet.
     Idle,
     Waiting,
     Running,
@@ -45,23 +41,17 @@ impl State {
 
 pub struct Job {
     pub tool: &'static Tool,
-    /// Its tool, and those after it with no update of their own.
     looks_at: Vec<&'static Tool>,
     pub command: &'static str,
     pub state: State,
     pub log: Log,
-    /// Lines worth reading even though it passed.
     pub notices: Vec<String>,
-    /// For a check that failed: what changed since it last passed.
     pub suspects: Vec<Change>,
-    /// How many changes there were before it last started.
     since: usize,
-    /// The places in the news of what it changed, over every time it ran.
     pub changes: Vec<usize>,
     started: Instant,
     pub elapsed: Duration,
     child: Option<Child>,
-    /// Set once the command has ended, while its changes are being recorded.
     ending: Option<State>,
     pub cancelled: Option<Instant>,
     signals_sent: usize,
@@ -99,7 +89,7 @@ impl Job {
 
 pub struct Runner {
     pub jobs: Vec<Job>,
-    /// Finds the jobs, which runs commands from the config and so can take a while.
+    /// In threads, since finding the jobs runs commands from the config.
     finding: Vec<JoinHandle<Option<Job>>>,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
@@ -108,7 +98,6 @@ pub struct Runner {
     pub elapsed: Duration,
     last_tick: Instant,
     store: &'static Store,
-    /// Held from the first step this runs until it is closed.
     lock: Option<File>,
 }
 
@@ -140,8 +129,7 @@ impl Runner {
         self.jobs.extend(found);
     }
 
-    /// Runs a step that is not running, or all of them, and then the check, whose
-    /// answer any of them can change.
+    /// The check runs after any step, since each can change its answer.
     pub fn run(&mut self, step: Option<usize>) -> Result<()> {
         self.wait_for_jobs();
         if self.jobs.is_empty() {
@@ -202,8 +190,8 @@ impl Runner {
         }
     }
 
-    /// Starts and ends steps. One whose tool is still being looked at waits, so
-    /// what someone else changed since the last look is not put down to it.
+    /// A step waits while its tool is being looked at, so it is not credited with
+    /// what changed before it ran.
     pub fn tick(&mut self, news: &mut News) {
         if self.finding.iter().all(JoinHandle::is_finished) {
             self.wait_for_jobs();
@@ -224,7 +212,6 @@ impl Runner {
         }
     }
 
-    /// The steps a waiting one cannot start before.
     pub fn waits_for(&self, i: usize) -> Vec<&str> {
         let after = &self.jobs[i].tool.after;
         let is_awaited = |job: &&Job| !job.state.is_over() && after.contains(&job.tool.name);
@@ -254,6 +241,7 @@ impl Runner {
         let is_looking = job.is_looking(news);
         let child = job.child.as_mut().filter(|_| !is_looking);
         let exit = child.and_then(|child| child.try_wait().transpose());
+        // Read after checking for the exit, or the last lines could be missed.
         let _ = job.log.read_new();
         if let Some(exit) = exit {
             job.child = None;
@@ -329,8 +317,8 @@ impl Runner {
 
 fn spawn(command: &str, log: &Path, is_detached: bool) -> io::Result<Child> {
     File::create(log)?;
-    // Appending, or what a command writes by opening /dev/stderr again is
-    // written over by its next line.
+    // Appending, since a command that opens /dev/stderr again would otherwise have
+    // what it wrote there overwritten by its next line.
     let log = File::options().append(true).open(log)?;
     let mut command = shell::shell(command);
     command.stdout(log.try_clone()?).stderr(log);
@@ -361,9 +349,8 @@ mod tests {
             Sandbox { dir: tempfile::tempdir().unwrap() }
         }
 
-        /// A runner for a config in which $D is the sandbox's own folder. Tried
-        /// until it starts, since a process another test is starting shares the
-        /// last runner's lock until its exec.
+        /// Tried until it starts, since a process another test is starting shares
+        /// the last runner's lock until its exec.
         fn runner(&self, config: &str) -> (Runner, News) {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {

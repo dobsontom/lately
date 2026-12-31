@@ -1,5 +1,3 @@
-//! What a tool has installed, from its own listing or its git clones.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -8,10 +6,8 @@ use anyhow::{Context, Result};
 use crate::config::Tool;
 use crate::{paths, shell};
 
-/// Each package's version, by name.
 pub type Versions = BTreeMap<String, String>;
 
-/// Whether this machine has a tool, and what one of its commands runs.
 pub fn is_here(tool: &Tool, command: Option<&str>) -> bool {
     command.is_none_or(shell::is_installed) && tool.when.as_deref().is_none_or(shell::passes)
 }
@@ -29,7 +25,6 @@ pub fn read(tool: &Tool) -> Result<Versions> {
     Ok(versions)
 }
 
-/// How many commits a clone moved forward by.
 pub fn count_commits(
     tool: &Tool,
     name: &str,
@@ -41,7 +36,6 @@ pub fn count_commits(
     count.ok()?.trim().parse().ok().filter(|&count| count > 0)
 }
 
-/// The clone a package runs from, if it does.
 pub fn clone(tool: &Tool, name: &str) -> Option<PathBuf> {
     clones(tool).ok()?.remove(name)
 }
@@ -61,8 +55,6 @@ fn parse(tool: &str, listing: &str) -> Versions {
     listing.lines().filter_map(|line| parse_line(tool, line)).collect()
 }
 
-/// Reads `name version` with anything around it, `name@version`, or the version
-/// alone that `tool --version` can print. A line with no version is a heading.
 fn parse_line(tool: &str, line: &str) -> Option<(String, String)> {
     let mut words = line
         .split_whitespace()

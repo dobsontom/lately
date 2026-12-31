@@ -1,9 +1,5 @@
-//! Comparing versions across the ways projects write them.
-
-/// A version's numbers, from an installed version or from a tag such as v1.2.3,
-/// jq-1.8.1, or curl-8_17_0. A single letter at the end counts as one more, as
-/// in tmux's 3.8b, and trailing zeros are dropped, since 1.2 and 1.2.0 are one
-/// version.
+/// A letter at the end counts as one more number, as in tmux's 3.8b, and trailing
+/// zeros are dropped, since 1.2 and 1.2.0 are one version.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(Vec<u64>);
 
@@ -40,13 +36,12 @@ impl Version {
     }
 }
 
-/// A tag's text before its version, which tells apart the packages of one repo.
 pub fn prefix(tag: &str) -> &str {
     &tag[..start(tag)]
 }
 
-/// Where the version starts: at the first number a dot follows, since a name
-/// before it can have digits of its own, or else at the first number.
+/// Prefers a number that a dot follows, since a name before the version can have
+/// digits of its own.
 fn start(text: &str) -> usize {
     let is_digit = |c: char| c.is_ascii_digit();
     let mut before_dots = text.match_indices('.').map(|(dot, _)| &text[..dot]);

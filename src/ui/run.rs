@@ -1,5 +1,3 @@
-//! An update in full: its steps, beside a summary or the selected one's log.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -14,15 +12,13 @@ use crate::runner::{Job, Runner, State};
 use crate::text::duration;
 
 const LIST_WIDTH: u16 = 32;
-/// The end of a log is all that is drawn, since wrapping it costs time on every
-/// frame.
+/// Only the end of a log is drawn, since it is wrapped again on every frame.
 const LOG_LINES: usize = 2000;
 const FAILURE_LINES: usize = 8;
 const MIN_LINES: usize = 10;
 
 pub struct RunView {
     pub runner: Runner,
-    /// The summary, and then each step.
     selected: usize,
     list: ListState,
     text: TextPane,
@@ -37,7 +33,6 @@ impl RunView {
         self.selected.checked_sub(1)
     }
 
-    /// An error is for the user to read.
     pub fn press(&mut self, key: KeyEvent) -> Result<(), String> {
         if self.text.press(key) {
             return Ok(());
@@ -70,13 +65,11 @@ impl RunView {
         self.text.reset();
     }
 
-    /// Whether the selected step is not running, or none is.
     fn can_run(&self) -> bool {
         let is_over = |i: usize| self.runner.jobs[i].state.is_over();
         self.selected_job().map_or_else(|| self.runner.is_done(), is_over)
     }
 
-    /// The selected step's first breaking change, or else its first.
     pub fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
@@ -124,8 +117,6 @@ impl RunView {
         hints
     }
 
-    /// How many lines it needs, so a short run leaves the rest of the terminal
-    /// as it was.
     pub fn height(&self, news: &News, width: u16) -> usize {
         let steps = self.runner.jobs.len() + 1;
         if width < SIDE_BY_SIDE {
@@ -188,7 +179,6 @@ impl RunView {
         frame.render_stateful_widget(steps, area, &mut self.list);
     }
 
-    /// For a pane this wide.
     fn summary(&self, news: &News, width: u16) -> Vec<Line<'static>> {
         let room = usize::from(width).saturating_sub(4);
         let lines = report::run_lines(&self.runner, news, FAILURE_LINES, Some(room));

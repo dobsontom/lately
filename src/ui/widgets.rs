@@ -1,5 +1,3 @@
-//! The pieces both views are drawn with.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::Frame;
@@ -11,21 +9,16 @@ use ratatui::widgets::{Block, BorderType, HighlightSpacing, List, Padding, Parag
 
 use crate::text::wrap;
 
-/// The width below which two panes go one above the other.
 pub const SIDE_BY_SIDE: u16 = 84;
 
-/// A key and what it does.
 pub type Hint = (&'static str, &'static str);
 
-/// A pane of text, and how far down it is scrolled.
 #[derive(Default)]
 pub struct TextPane {
-    /// None for where it starts: the end of a log, and the top of anything else.
     scroll: Option<u16>,
     at: u16,
     max: u16,
     height: u16,
-    /// Whether the keys are for this, and not for the list beside it.
     pub is_focused: bool,
 }
 
@@ -34,7 +27,6 @@ impl TextPane {
         self.scroll = None;
     }
 
-    /// Whether the key was one for scrolling.
     pub fn press(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let to = match key.code {
@@ -94,7 +86,6 @@ impl TextPane {
     }
 }
 
-/// Room for a list, and for what is selected in it.
 pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
     let sides = if area.width < SIDE_BY_SIDE {
         Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
@@ -117,8 +108,8 @@ fn focusable(title: &str, is_focused: bool) -> Block<'static> {
     if is_focused { block.border_style(Style::new().cyan()) } else { block }
 }
 
-/// Rows to select from. The selected one's bar reaches both borders, so the
-/// space inside them is part of each row and not the pane's padding.
+/// The selected row's bar reaches both borders, so the space inside them is part
+/// of each row and not the pane's padding.
 pub fn list(
     title: &str,
     rows: Vec<Line<'static>>,
@@ -137,8 +128,6 @@ pub fn list(
         .highlight_style(selected.not_dim())
 }
 
-/// An icon and a name on the left, and a detail on the right, which is the first
-/// to be cut.
 pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<'static> {
     let name = format!(" {name:.0$}", width.saturating_sub(2));
     let room = width.saturating_sub(1 + name.chars().count());

@@ -37,11 +37,11 @@ has the binaries too, and a script that installs the right one.
 
 ## Usage
 
-| Command         | Does                                                       |
-| --------------- | ---------------------------------------------------------- |
-| `lately`        | shows every change, newest first, beside its release notes |
-| `lately NAME`   | shows only the packages with `NAME` in their name          |
-| `lately update` | runs your updates, and shows what they changed             |
+| Command         | Does                                                        |
+| --------------- | ----------------------------------------------------------- |
+| `lately`        | shows every change, newest first, beside its release notes  |
+| `lately NAME`   | shows only that tool, or packages with `NAME` in their name |
+| `lately update` | runs your updates, and shows what they changed              |
 
 The first run writes a config to start from, and records what you have. Changes appear from the
 second. You can start an update from `lately` too, in full or one step at a time. Press `?` for the

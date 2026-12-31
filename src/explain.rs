@@ -1,5 +1,3 @@
-//! Asking a language model what a change means for the user's own config.
-
 use std::fs;
 use std::path::Path;
 
@@ -54,16 +52,14 @@ pub fn explain(config: &Config, change: &Change, notes: &Notes) -> Result<String
     Ok(answer.trim().to_string())
 }
 
-/// What a package is likely to go by in a config: `kit` for `@scope/kit`, and
-/// `python` for `python@3.14`.
+/// `kit` for `@scope/kit`, and `python` for `python@3.14`.
 fn word(package: &str) -> &str {
     let name = package.rsplit('/').next().unwrap_or(package);
     name.split(['.', '@']).next().unwrap_or(name)
 }
 
-/// The files about a tool in a folder git tracks, and then the lines around each
-/// mention of it in any other. Untracked files are left out, since that is where
-/// secrets are, and so is Markdown, which is prose.
+/// Leaves out untracked files, since that is where secrets tend to be, and
+/// Markdown, which is prose.
 fn mentioning(folder: &Path, word: &str) -> Result<String> {
     let tracked = shell::git(folder, &["ls-files", "-z", "--", ".", ":!*.md"])
         .with_context(|| format!("{} has to be in a git repo", folder.display()))?;

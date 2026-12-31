@@ -1,6 +1,3 @@
-//! Telling the lines that announce a breaking change from those that only use
-//! the words.
-
 pub fn is_breaking(line: &str) -> bool {
     let plain = line.to_lowercase().replace(['*', '_', '`'], "");
     let is_announced = |(at, word): (usize, &str)| {
@@ -11,14 +8,13 @@ pub fn is_breaking(line: &str) -> bool {
     is_breaking_commit(line) || plain.match_indices("breaking").any(is_announced)
 }
 
-/// A conventional commit's exclamation mark, as in "feat(icons)!: new set".
+/// As a conventional commit marks one: "feat(icons)!: new set".
 fn is_breaking_commit(line: &str) -> bool {
     let kind = line.split_once("!: ").and_then(|(before, _)| before.split(' ').next_back());
     let kind = kind.and_then(|kind| kind.split('(').next()).unwrap_or_default();
     !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase())
 }
 
-/// Whether what comes before "breaking" says there is none.
 fn is_denied(before: &str) -> bool {
     before.ends_with("non-")
         || before
