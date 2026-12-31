@@ -53,10 +53,10 @@ impl TextPane {
             KeyCode::PageDown => self.at.saturating_add(self.height),
             KeyCode::PageUp => self.at.saturating_sub(self.height),
             KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => self.max,
+            KeyCode::Char('G') | KeyCode::End => u16::MAX,
             _ => return false,
         };
-        self.scroll = Some(to.min(self.max));
+        self.scroll = Some(to);
         true
     }
 
