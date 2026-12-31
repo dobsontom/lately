@@ -1,7 +1,3 @@
 {
-  "proseWrap": "always", // override (default: "preserve")
-  "ignorePatterns": [
-    // release-please writes it.
-    "CHANGELOG.md",
-  ],
+  "proseWrap": "always" // override (default: "preserve")
 }

@@ -6,9 +6,9 @@ rust-version = "1.91"
 description = "See what changed in the tools you've installed, and whether it matters to you"
 license = "MIT"
 repository = "https://github.com/dobsontom/lately"
-keywords = ["changelog", "release-notes", "updates", "tui", "packages"]
+keywords = ["changelog", "packages", "release-notes", "tui", "updates"]
 categories = ["command-line-utilities"]
-exclude = ["/.github", "/assets", "/prek.toml", "/.editorconfig", "/.oxfmtrc.jsonc"]
+exclude = ["/.editorconfig", "/.github", "/.oxfmtrc.jsonc", "/assets", "/prek.toml"]
 
 [dependencies]
 anstream = "1.0.1"
@@ -23,6 +23,9 @@ serde_json = "1.0.158"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 ureq = { version = "3.6.1", features = ["platform-verifier"] }
 
+[dev-dependencies]
+tempfile = "3.27.0"
+
 [lints.rust]
 unsafe_code = "deny"
 
@@ -32,6 +35,3 @@ pedantic = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 strip = true
-
-[dev-dependencies]
-tempfile = "3.27.0"
