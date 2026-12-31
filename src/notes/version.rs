@@ -11,26 +11,23 @@ impl Version {
     pub fn parse(text: &str) -> Version {
         // Debian puts an epoch before a colon.
         let text = text.rsplit(':').next().unwrap_or_default();
-        let mut rest = &text[start(text)..];
+        let rest = &text[start(text)..];
         // With no dot anywhere, dashes and underscores part the numbers.
         // Otherwise they open a suffix, such as Homebrew's _1 for a rebuild.
         let separators: &[char] = if rest.contains('.') { &['.'] } else { &['-', '_'] };
         let mut parts = Vec::new();
-        loop {
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            let Ok(number) = rest[..digits].parse() else {
+        for part in rest.split(separators) {
+            let suffix = part.trim_start_matches(|c: char| c.is_ascii_digit());
+            let Ok(number) = part[..part.len() - suffix.len()].parse() else {
                 break;
             };
             parts.push(number);
-            rest = &rest[digits..];
-            if let [letter @ b'a'..=b'z'] = rest.as_bytes() {
+            if let [letter @ b'a'..=b'z'] = suffix.as_bytes() {
                 parts.push(u64::from(letter - b'a') + 1);
+            }
+            if !suffix.is_empty() {
                 break;
             }
-            let Some(next) = rest.strip_prefix(separators) else {
-                break;
-            };
-            rest = next;
         }
         while parts.last() == Some(&0) {
             parts.pop();
@@ -46,14 +43,11 @@ impl Version {
 /// Where the version starts: at the first number a dot follows, since a name
 /// before it can have digits of its own, or else at the first number.
 fn start(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let numbers = || {
-        (0..bytes.len())
-            .filter(|&i| bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_digit()))
-    };
-    let dotted = numbers()
-        .find(|&i| text[i..].trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('.'));
-    dotted.or_else(|| numbers().next()).unwrap_or(text.len())
+    let is_digit = |c: char| c.is_ascii_digit();
+    let mut before_dots = text.match_indices('.').map(|(dot, _)| &text[..dot]);
+    let dotted = before_dots.find(|before| before.ends_with(is_digit));
+    let dotted = dotted.map(|before| before.trim_end_matches(is_digit).len());
+    dotted.or_else(|| text.find(is_digit)).unwrap_or(text.len())
 }
 
 /// A tag's text before its version, which tells apart the packages of one repo.
