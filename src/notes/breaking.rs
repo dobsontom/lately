@@ -25,7 +25,7 @@ fn is_denied(before: &str) -> bool {
             .split_whitespace()
             .rev()
             .take(3)
-            .any(|word| matches!(word, "no" | "not" | "without" | "zero" | "avoid" | "isn't"))
+            .any(|word| matches!(word, "avoid" | "isn't" | "no" | "not" | "without" | "zero"))
 }
 
 #[cfg(test)]

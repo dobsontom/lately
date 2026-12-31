@@ -7,7 +7,7 @@ pub fn is_changelog(file: &str) -> bool {
     let stem = file.split('.').next().unwrap_or_default().to_lowercase().replace(['-', '_'], "");
     matches!(
         stem.as_str(),
-        "changes" | "changelog" | "history" | "news" | "relnotes" | "releasenotes" | "releases"
+        "changelog" | "changes" | "history" | "news" | "relnotes" | "releasenotes" | "releases"
     )
 }
 

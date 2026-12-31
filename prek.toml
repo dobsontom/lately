@@ -58,7 +58,7 @@ priority = "format"
 name = "oxfmt"
 language = "system"
 entry = "oxfmt"
-types_or = ["markdown", "yaml", "json"]
+types_or = ["json", "markdown", "yaml"]
 
 [[repos.hooks]]
 id = "cargo-clippy"
