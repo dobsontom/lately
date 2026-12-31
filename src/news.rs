@@ -33,20 +33,8 @@ fn start<T: Send + Sync + 'static>(
     pending
 }
 
-pub enum Loading<'a, T> {
-    Waiting,
-    Ready(&'a T),
-    Failed(&'a str),
-}
-
-impl<'a, T> From<&'a Pending<T>> for Loading<'a, T> {
-    fn from(pending: &'a Pending<T>) -> Loading<'a, T> {
-        match pending.get() {
-            None => Loading::Waiting,
-            Some(Ok(value)) => Loading::Ready(value),
-            Some(Err(error)) => Loading::Failed(error),
-        }
-    }
+fn is_waiting<T>(pending: Option<&Pending<T>>) -> bool {
+    pending.is_some_and(|pending| pending.get().is_none())
 }
 
 pub struct Item {
@@ -61,14 +49,22 @@ impl Item {
         Item { change, notes: None, explanation: None, breaking: OnceLock::new() }
     }
 
-    /// None until they are asked for.
-    pub fn notes(&self) -> Option<Loading<'_, Notes>> {
-        self.notes.as_ref().map(Loading::from)
+    /// None until they are here, or could not be fetched.
+    pub fn notes(&self) -> Option<&Result<Notes, String>> {
+        self.notes.as_ref()?.get()
     }
 
-    /// None until it is asked for.
-    pub fn explanation(&self) -> Option<Loading<'_, String>> {
-        self.explanation.as_ref().map(Loading::from)
+    pub fn is_fetching(&self) -> bool {
+        is_waiting(self.notes.as_ref())
+    }
+
+    /// None until it is here, or could not be had.
+    pub fn explanation(&self) -> Option<&Result<String, String>> {
+        self.explanation.as_ref()?.get()
+    }
+
+    pub fn is_explaining(&self) -> bool {
+        is_waiting(self.explanation.as_ref())
     }
 
     /// Something new here has nothing of the user's to break.
@@ -78,7 +74,7 @@ impl Item {
 
     pub fn is_breaking(&self) -> bool {
         self.can_break()
-            && matches!(self.notes(), Some(Loading::Ready(notes))
+            && matches!(self.notes(), Some(Ok(notes))
                 if *self.breaking.get_or_init(|| notes.is_breaking()))
     }
 }
@@ -178,15 +174,14 @@ impl News {
 
     /// Whether the check of what is unread, from one place on, is still going.
     pub fn is_checking(&self, from: usize) -> bool {
-        let mut ahead = self.ahead().filter(|&i| i >= from);
-        ahead.any(|i| matches!(self.items[i].notes(), None | Some(Loading::Waiting)))
+        self.ahead().any(|i| i >= from && self.items[i].notes().is_none())
     }
 
     /// Takes in what has arrived, and starts on more.
     pub fn tick(&mut self) {
         self.end_looks(JoinHandle::is_finished);
-        let is_waiting = |item: &&Item| matches!(item.notes(), Some(Loading::Waiting));
-        let room = AT_ONCE.saturating_sub(self.items.iter().filter(is_waiting).count());
+        let fetching = self.items.iter().filter(|item| item.is_fetching()).count();
+        let room = AT_ONCE.saturating_sub(fetching);
         let unasked = self.ahead().filter(|&i| self.items[i].notes.is_none());
         for i in unasked.take(room).collect::<Vec<_>>() {
             self.fetch(i);

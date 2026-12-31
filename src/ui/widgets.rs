@@ -1,5 +1,7 @@
 //! The pieces both views are drawn with.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -14,6 +16,13 @@ const SIDE_BY_SIDE: u16 = 84;
 
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
+
+/// Turned by the clock, so all of them turn together.
+pub fn spinner() -> &'static str {
+    const TURNS: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    TURNS[(now.as_millis() / 80 % 8) as usize]
+}
 
 /// Room for a list, and for what is selected in it.
 pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
@@ -109,9 +118,8 @@ pub fn list(title: &str, rows: Vec<ListItem<'static>>, highlight: Option<Color>)
 /// An icon and a name on the left, and a detail on the right, which is the first
 /// to be cut.
 pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<'static> {
-    let name: String = name.chars().take(width.saturating_sub(2)).collect();
-    let taken = name.chars().count() + 2;
-    let detail: String = detail.chars().take(width.saturating_sub(taken + 1)).collect();
-    let gap = " ".repeat(width.saturating_sub(taken + detail.chars().count()));
-    Line::from(vec![icon, format!(" {name}{gap}").into(), detail.dim()])
+    let name = format!(" {name:.0$}", width.saturating_sub(2));
+    let room = width.saturating_sub(1 + name.chars().count());
+    let detail = format!("{detail:>room$.0$}", room.saturating_sub(1));
+    Line::from(vec![icon, name.into(), detail.dim()])
 }

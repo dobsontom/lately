@@ -10,9 +10,9 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::{ListItem, ListState};
 
-use super::widgets::{Hint, TextPane, list, row, split};
+use super::widgets::{Hint, TextPane, list, row, spinner, split};
 use crate::history::Change;
-use crate::news::{Item, Loading, News};
+use crate::news::{Item, News};
 use crate::notes::is_breaking;
 use crate::text;
 
@@ -24,8 +24,10 @@ const REST: Duration = Duration::from_millis(200);
 pub struct ChangesView {
     /// The change's place in the news, which holds while newer ones arrive. None
     /// for the newest.
-    selected: Option<usize>,
-    selected_at: Instant,
+    pub selected: Option<usize>,
+    /// The change last shown, and since when.
+    open: Option<usize>,
+    opened: Instant,
     list: ListState,
     notes: TextPane,
     pub filter: String,
@@ -36,7 +38,8 @@ impl ChangesView {
     pub fn new(filter: String) -> ChangesView {
         ChangesView {
             selected: None,
-            selected_at: Instant::now(),
+            open: None,
+            opened: Instant::now(),
             list: ListState::default(),
             notes: TextPane::default(),
             filter,
@@ -53,19 +56,20 @@ impl ChangesView {
         (0..news.items.len()).rev().filter(|&i| matches(&news.items[i].change)).collect()
     }
 
-    fn selected(&self, shown: &[usize]) -> Option<usize> {
+    fn selected(&self, news: &News) -> Option<usize> {
+        let shown = self.shown(news);
         self.selected.filter(|i| shown.contains(i)).or(shown.first().copied())
     }
 
-    pub fn select(&mut self, change: usize) {
-        self.selected = Some(change);
-        self.selected_at = Instant::now();
-        self.notes.reset();
-    }
-
-    pub fn tick(&self, news: &mut News) {
-        if let Some(i) = self.selected(&self.shown(news))
-            && (news.has_kept(i) || self.selected_at.elapsed() >= REST)
+    pub fn tick(&mut self, news: &mut News) {
+        let selected = self.selected(news);
+        if self.open != selected {
+            self.open = selected;
+            self.opened = Instant::now();
+            self.notes.reset();
+        }
+        if let Some(i) = selected
+            && (news.has_kept(i) || self.opened.elapsed() >= REST)
         {
             news.fetch(i);
         }
@@ -88,7 +92,6 @@ impl ChangesView {
     }
 
     pub fn type_in(&mut self, key: KeyCode) {
-        self.notes.reset();
         match key {
             KeyCode::Enter => self.is_typing = false,
             KeyCode::Esc => self.clear_filter(),
@@ -103,26 +106,22 @@ impl ChangesView {
     pub fn clear_filter(&mut self) {
         self.is_typing = false;
         self.filter.clear();
-        self.notes.reset();
     }
 
     fn select_by(&mut self, by: isize, news: &News) {
-        let shown = self.shown(news);
-        let selected = self.selected(&shown);
+        let (shown, selected) = (self.shown(news), self.selected(news));
         let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
-        if let Some(&change) = shown.get(at.saturating_add_signed(by)) {
-            self.select(change);
-        }
+        self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
     }
 
     fn explain(&mut self, news: &mut News) -> Result<(), String> {
         if news.config.settings.explain.is_none() {
             return Err("set `explain` in the config to ask what affects yours".into());
         }
-        let selected = self.selected(&self.shown(news));
-        let has_notes = |i: &usize| !matches!(news.items[*i].notes(), Some(Loading::Failed(_)));
-        let i = selected.filter(has_notes).ok_or("there are no release notes to explain")?;
-        if !matches!(news.items[i].explanation(), Some(Loading::Waiting)) {
+        let has_notes = |i: &usize| !matches!(news.items[*i].notes(), Some(Err(_)));
+        let selected = self.selected(news).filter(has_notes);
+        let i = selected.ok_or("there are no release notes to explain")?;
+        if !news.items[i].is_explaining() {
             news.explain(i);
         }
         self.notes.reset();
@@ -130,8 +129,8 @@ impl ChangesView {
     }
 
     fn open_in_browser(&self, news: &News) -> Result<(), String> {
-        let selected = self.selected(&self.shown(news)).map(|i| &news.items[i]);
-        let Some(Loading::Ready(notes)) = selected.and_then(Item::notes) else {
+        let selected = self.selected(news).map(|i| &news.items[i]);
+        let Some(Ok(notes)) = selected.and_then(Item::notes) else {
             return Err("there are no release notes to open".into());
         };
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -151,11 +150,12 @@ impl ChangesView {
         if news.items.is_empty() {
             return hints;
         }
-        let selected = self.selected(&self.shown(news)).map(|i| &news.items[i]);
+        let selected = self.selected(news).map(|i| &news.items[i]);
         if let Some(item) = selected
-            && matches!(item.notes(), Some(Loading::Ready(_)))
+            && matches!(item.notes(), Some(Ok(_)))
         {
-            if news.config.settings.explain.is_some() && item.explanation().is_none() {
+            let is_asked = item.is_explaining() || item.explanation().is_some();
+            if news.config.settings.explain.is_some() && !is_asked {
                 hints.push(("e", "ask what affects my config"));
             }
             hints.push(("o", "open in browser"));
@@ -170,41 +170,32 @@ impl ChangesView {
         hints
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let [left, right] = split(area, LIST_WIDTH);
-        let shown = self.shown(news);
-        let selected = self.selected(&shown);
-        self.draw_list(frame, left, news, &shown, selected, spinner);
+        self.draw_list(frame, left, news);
 
-        let Some(i) = selected else {
+        let Some(i) = self.selected(news) else {
             let nothing = "nothing here has changed since it was first looked at".dim();
             return self.notes.draw(frame, right, "notes", vec![nothing.into()], false);
         };
         let item = &news.items[i];
-        let mut lines = explanation_lines(item, spinner);
+        let mut lines = explanation_lines(item);
         lines.extend(match item.notes() {
-            Some(Loading::Ready(notes)) => notes_lines(&notes.text),
-            Some(Loading::Failed(error)) => vec![error.to_string().dim().into()],
-            Some(Loading::Waiting) | None => vec!["fetching…".dim().into()],
+            Some(Ok(notes)) => notes_lines(&notes.text),
+            Some(Err(error)) => vec![error.clone().dim().into()],
+            None => vec!["fetching…".dim().into()],
         });
         let change = &item.change;
         let title = format!("{} {} · {}", change.name, change.versions(), change.tool);
         self.notes.draw(frame, right, &title, lines, false);
     }
 
-    fn draw_list(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        news: &News,
-        shown: &[usize],
-        selected: Option<usize>,
-        spinner: &'static str,
-    ) {
+    fn draw_list(&mut self, frame: &mut Frame, area: Rect, news: &News) {
+        let selected = self.selected(news);
         let width = usize::from(area.width).saturating_sub(4);
         let mut rows: Vec<ListItem> = Vec::new();
         let mut last_day = None;
-        for &i in shown {
+        for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
             let day = text::day(change.time);
@@ -214,13 +205,13 @@ impl ChangesView {
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));
             }
-            let icon = match item.notes() {
-                _ if matches!(item.explanation(), Some(Loading::Waiting)) => spinner.magenta(),
-                _ if matches!(item.explanation(), Some(Loading::Ready(_))) => "✦".magenta(),
-                Some(Loading::Waiting) => spinner.cyan(),
-                _ if item.is_breaking() => "!".yellow().bold(),
-                _ if news.unread().contains(&i) => "•".cyan(),
-                _ => " ".into(),
+            let icon = match () {
+                () if item.is_explaining() => spinner().magenta(),
+                () if matches!(item.explanation(), Some(Ok(_))) => "✦".magenta(),
+                () if item.is_fetching() => spinner().cyan(),
+                () if item.is_breaking() => "!".yellow().bold(),
+                () if news.unread().contains(&i) => "•".cyan(),
+                () => " ".into(),
             };
             let room = width.saturating_sub(change.name.chars().count() + 3);
             let detail = match (change.summary(), &change.new) {
@@ -239,14 +230,14 @@ impl ChangesView {
     }
 }
 
-fn explanation_lines(item: &Item, spinner: &'static str) -> Vec<Line<'static>> {
+fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = match item.explanation() {
-        None => return Vec::new(),
-        Some(Loading::Waiting) => {
-            vec![format!("{spinner} reading these beside your config").magenta().into()]
+        None if item.is_explaining() => {
+            vec![format!("{} reading these beside your config", spinner()).magenta().into()]
         }
-        Some(Loading::Failed(error)) => vec![error.to_string().red().into()],
-        Some(Loading::Ready(text)) => std::iter::once("For your config".magenta().bold().into())
+        None => return Vec::new(),
+        Some(Err(error)) => vec![error.clone().red().into()],
+        Some(Ok(text)) => std::iter::once("For your config".magenta().bold().into())
             .chain(text.lines().map(|line| line.to_string().into()))
             .collect(),
     };
@@ -273,23 +264,18 @@ fn notes_lines(text: &str) -> Vec<Line<'static>> {
 
 /// A line with each Markdown link cut to its words.
 fn without_addresses(line: &str) -> String {
-    let mut out = String::new();
-    let mut rest = line;
-    while let Some((before, after)) = rest.split_once("](") {
-        let Some((address, next)) = after.split_once(')') else {
-            break;
-        };
-        let Some((text, words)) = before.rsplit_once('[').filter(|_| !address.contains(' ')) else {
-            out += before;
-            out += "](";
-            rest = after;
-            continue;
-        };
-        out += text.strip_suffix('!').unwrap_or(text);
-        out += words;
-        rest = next;
+    let mut parts = line.split("](");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match (out.rsplit_once('['), part.split_once(')')) {
+            (Some((before, words)), Some((address, after))) if !address.contains(' ') => {
+                let before = before.strip_suffix('!').unwrap_or(before);
+                out = [before, words, after].concat();
+            }
+            _ => out = [&out, "](", part].concat(),
+        }
     }
-    out + rest
+    out
 }
 
 #[cfg(test)]
@@ -304,7 +290,7 @@ mod tests {
 
     fn drawn(view: &mut ChangesView, news: &News) -> String {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
-        terminal.draw(|frame| view.draw(frame, frame.area(), news, "~")).unwrap();
+        terminal.draw(|frame| view.draw(frame, frame.area(), news)).unwrap();
         terminal.backend().to_string()
     }
 

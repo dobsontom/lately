@@ -4,10 +4,10 @@ mod changes;
 mod run;
 mod widgets;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
@@ -19,12 +19,11 @@ use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
 use run::RunView;
-use widgets::{Hint, pane};
+use widgets::{Hint, pane, spinner};
 
 const TICK: Duration = Duration::from_millis(80);
 /// Shorter, since each step waits for a tick to see that the last one ended.
 const RUN_TICK: Duration = Duration::from_millis(20);
-const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 /// How much of a failed step's log is left in the terminal.
 const FAILURE_LINES: usize = 12;
 
@@ -73,7 +72,6 @@ pub struct App {
     is_used: bool,
     help: bool,
     quit: Quit,
-    opened: Instant,
 }
 
 impl App {
@@ -89,7 +87,6 @@ impl App {
             is_used: false,
             help: false,
             quit: Quit::No,
-            opened: Instant::now(),
         }
     }
 
@@ -120,8 +117,13 @@ impl App {
                 return Ok(());
             }
             terminal.draw(|frame| self.draw(frame))?;
-            for key in keys_within(if is_over { TICK } else { RUN_TICK })? {
-                self.press(key);
+            // Every key pressed by the end of the wait, which the first cuts short.
+            let mut wait = if is_over { TICK } else { RUN_TICK };
+            while event::poll(wait)? {
+                wait = Duration::ZERO;
+                if let Some(key) = event::read()?.as_key_press_event() {
+                    self.press(key);
+                }
             }
         }
     }
@@ -134,11 +136,6 @@ impl App {
         if let Some(run) = &mut self.run {
             run.runner.tick(&mut self.news);
         }
-    }
-
-    fn spinner(&self) -> &'static str {
-        let turns = self.opened.elapsed().as_millis() / TICK.as_millis();
-        SPINNER[turns as usize % SPINNER.len()]
     }
 
     // === Keys ===
@@ -160,6 +157,11 @@ impl App {
             self.help = false;
             return;
         }
+        self.message = self.act_on(key).err().unwrap_or_default();
+    }
+
+    /// An error is for the user to read.
+    fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
         match (key.code, self.view) {
             (KeyCode::Char('?'), _) => self.help = true,
             (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
@@ -168,22 +170,18 @@ impl App {
                 self.show(View::Run);
             }
             (KeyCode::Esc, View::Changes) => self.changes.clear_filter(),
-            (_, View::Changes) => {
-                self.message = self.changes.press(key, &mut self.news).err().unwrap_or_default();
-            }
+            (_, View::Changes) => return self.changes.press(key, &mut self.news),
             (_, View::Run) => {
-                let Some(run) = &mut self.run else { return };
-                match run.press(key, &self.news) {
-                    Ok(None) => {}
-                    Err(message) => self.message = message,
-                    Ok(Some(change)) => {
-                        self.changes.clear_filter();
-                        self.changes.select(change);
-                        self.show(View::Changes);
-                    }
+                if let Some(run) = &mut self.run
+                    && let Some(change) = run.press(key, &self.news)?
+                {
+                    self.changes.clear_filter();
+                    self.changes.selected = Some(change);
+                    self.show(View::Changes);
                 }
             }
         }
+        Ok(())
     }
 
     fn show(&mut self, view: View) {
@@ -195,17 +193,13 @@ impl App {
 
     fn ask_to_quit(&mut self) {
         let runner = self.run.as_mut().map(|run| &mut run.runner);
-        let Some(runner) = runner.filter(|runner| !runner.is_done()) else {
-            self.quit = Quit::Now;
-            return;
-        };
-        self.quit = match self.quit {
-            Quit::No => Quit::Asked,
-            Quit::Asked => {
+        self.quit = match (&self.quit, runner.filter(|runner| !runner.is_done())) {
+            (Quit::No, Some(_)) => Quit::Asked,
+            (Quit::Asked, Some(runner)) => {
                 runner.cancel_all();
                 Quit::Stopping
             }
-            Quit::Stopping | Quit::Now => Quit::Now,
+            _ => Quit::Now,
         };
     }
 
@@ -217,16 +211,15 @@ impl App {
         let [header, body, footer] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
                 .areas(area);
-        let spinner = self.spinner();
-        frame.render_widget(self.header(spinner), header);
+        frame.render_widget(self.header(), header);
         if self.run.is_some() {
             frame.render_widget(self.tabs().right_aligned(), header);
         }
         match (&mut self.run, self.view) {
             _ if self.help => self.draw_help(frame, body),
-            (Some(run), View::Run) => run.draw(frame, body, &self.news, spinner),
+            (Some(run), View::Run) => run.draw(frame, body, &self.news),
             _ if self.news.items.is_empty() => self.draw_welcome(frame, body),
-            _ => self.changes.draw(frame, body, &self.news, spinner),
+            _ => self.changes.draw(frame, body, &self.news),
         }
         frame.render_widget(self.footer(usize::from(footer.width)), footer);
     }
@@ -241,11 +234,11 @@ impl App {
         u16::try_from(lines + 4).unwrap_or(u16::MAX).min(most)
     }
 
-    fn header(&self, spinner: &'static str) -> Line<'static> {
+    fn header(&self) -> Line<'static> {
         let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
         let doing = match &self.run {
             Some(run) if !run.runner.is_done() => {
-                spans.extend(run.progress(spinner));
+                spans.extend(run.progress());
                 return Line::from(spans);
             }
             _ if self.news.is_looking() => Some("looking at what is installed"),
@@ -257,7 +250,7 @@ impl App {
             spans.push("  ".into());
         }
         if let Some(doing) = doing {
-            spans.extend([format!("{spinner} ").cyan(), doing.dim()]);
+            spans.extend([format!("{} ", spinner()).cyan(), doing.dim()]);
         } else if self.run.is_none() && !self.news.unread().is_empty() {
             spans.push(format!("{} unread", self.news.unread().len()).dim());
         }
@@ -331,20 +324,6 @@ impl App {
         }
         fit_hints(hints, width)
     }
-}
-
-/// Every key pressed by the end of the wait, which the first one cuts short.
-fn keys_within(mut wait: Duration) -> std::io::Result<Vec<KeyEvent>> {
-    let mut keys = Vec::new();
-    while event::poll(wait)? {
-        wait = Duration::ZERO;
-        if let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
-        {
-            keys.push(key);
-        }
-    }
-    Ok(keys)
 }
 
 fn is_ctrl_c(key: KeyEvent) -> bool {

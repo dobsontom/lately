@@ -7,7 +7,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListItem, ListState, Paragraph};
 
-use super::widgets::{Hint, TextPane, list, pane, row, split};
+use super::widgets::{Hint, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
@@ -80,17 +80,16 @@ impl RunView {
     fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
-        let changes: Vec<usize> = jobs.iter().flat_map(|job| job.changes(news)).collect();
-        let breaking = changes.iter().find(|&&i| news.items[i].is_breaking());
-        breaking.or(changes.first()).copied()
+        let changes = jobs.iter().flat_map(|job| job.changes(news));
+        changes.min_by_key(|&i| !news.items[i].is_breaking())
     }
 
-    pub fn progress(&self, spinner: &'static str) -> Vec<Span<'static>> {
+    pub fn progress(&self) -> Vec<Span<'static>> {
         let in_state = |state| self.runner.jobs.iter().filter(move |job| job.state == state);
         let over = self.runner.jobs.iter().filter(|job| job.state.is_over()).count();
         let failed = in_state(State::Failed).count();
         let mut spans = vec![
-            spinner.cyan(),
+            spinner().cyan(),
             format!(" {over}/{} · {}", self.runner.jobs.len(), duration(self.runner.elapsed))
                 .into(),
         ];
@@ -133,50 +132,48 @@ impl RunView {
         self.summary(news, 80).len().max(steps).max(MIN_LINES)
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
-        let [left, right] = split(area, LIST_WIDTH);
-        self.draw_steps(frame, left, news, spinner);
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News) {
+        let [left, mut right] = split(area, LIST_WIDTH);
+        self.draw_steps(frame, left, news);
 
         let Some(i) = self.selected_job() else {
             let lines = self.summary(news, usize::from(right.width).saturating_sub(4));
             return self.text.draw(frame, right, "summary", lines, false);
         };
         let job = &self.runner.jobs[i];
-        let title =
+        let mut title =
             format!("{} · {}", job.tool.name, job.tool.about.as_deref().unwrap_or(job.command));
-        let log: Vec<String> = job.log.all_lines().collect();
-        let log: Vec<Line> = log[log.len().saturating_sub(LOG_LINES)..]
-            .iter()
-            .map(|line| Line::from(line.clone()).fg(notice(line).unwrap_or_default()))
-            .collect();
         let mut changes = report::change_lines(job.changes(news).map(|i| &news.items[i].change));
         changes.extend(report::suspect_lines(job));
-        if log.is_empty() && changes.is_empty() {
-            let lines = self.nothing_logged(i, news);
+        let log = job.log.all_lines().skip(job.log.lines.len().saturating_sub(LOG_LINES));
+        let coloured = |line: String| {
+            let colour = notice(&line).unwrap_or_default();
+            Line::from(line).fg(colour)
+        };
+        let log: Vec<Line> = log.map(coloured).collect();
+        if log.is_empty() {
+            let lines = if changes.is_empty() { self.nothing_logged(i, news) } else { changes };
             return self.text.draw(frame, right, &title, lines, false);
         }
-        if log.is_empty() {
-            return self.text.draw(frame, right, &title, changes, false);
+        if !changes.is_empty() {
+            let height = u16::try_from(changes.len() + 2).unwrap_or(u16::MAX);
+            let height = Constraint::Length(height.min(right.height / 2));
+            let [top, bottom] = Layout::vertical([height, Constraint::Min(3)]).areas(right);
+            frame.render_widget(Paragraph::new(changes).block(pane(&title)), top);
+            (right, title) = (bottom, "log".into());
         }
-        if changes.is_empty() {
-            return self.text.draw(frame, right, &title, log, true);
-        }
-        let height = u16::try_from(changes.len() + 2).unwrap_or(u16::MAX).min(right.height / 2);
-        let [top, bottom] =
-            Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(right);
-        frame.render_widget(Paragraph::new(changes).block(pane(&title)), top);
-        self.text.draw(frame, bottom, "log", log, true);
+        self.text.draw(frame, right, &title, log, true);
     }
 
-    fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
+    fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let width = usize::from(area.width).saturating_sub(4);
         let changed = self.runner.jobs.iter().flat_map(|job| job.changes(news)).count();
         let mut rows =
             vec![ListItem::new(row(" ".into(), "summary", &count(changed), width).bold())];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
-                State::Running if job.cancelled.is_some() => spinner.yellow(),
-                State::Running => spinner.cyan(),
+                State::Running if job.cancelled.is_some() => spinner().yellow(),
+                State::Running => spinner().cyan(),
                 state => report::icon(state),
             };
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
