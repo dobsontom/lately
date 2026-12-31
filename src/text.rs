@@ -17,6 +17,10 @@ pub fn clean_line(raw: &[u8]) -> String {
     strip_str(text).to_string().replace('\t', "    ")
 }
 
+pub fn clean(text: &str) -> String {
+    text.lines().map(|line| clean_line(line.as_bytes())).collect::<Vec<_>>().join("\n")
+}
+
 /// The colour of a line worth showing even when its step passes. Everything else
 /// a command prints stays in its log.
 pub fn notice(line: &str) -> Option<Color> {

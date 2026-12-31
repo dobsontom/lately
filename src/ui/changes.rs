@@ -177,7 +177,7 @@ impl ChangesView {
         let mut lines = explanation_lines(item);
         lines.extend(match item.notes.get() {
             Some(Ok(notes)) => notes_lines(&notes.text),
-            Some(Err(error)) => vec![error.clone().dim().into()],
+            Some(Err(error)) => error.lines().map(|line| line.to_string().dim().into()).collect(),
             None => vec!["fetching…".dim().into()],
         });
         let change = &item.change;
@@ -233,7 +233,7 @@ fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
             vec![format!("{} reading these beside your config", spinner()).magenta().into()]
         }
         None => return Vec::new(),
-        Some(Err(error)) => vec![error.clone().red().into()],
+        Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
         Some(Ok(text)) => std::iter::once("For your config".magenta().bold().into())
             .chain(text.lines().map(|line| line.to_string().into()))
             .collect(),

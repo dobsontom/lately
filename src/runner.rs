@@ -71,6 +71,10 @@ impl Job {
         }
     }
 
+    pub fn can_cancel(&self) -> bool {
+        self.state == State::Waiting || self.state == State::Running && self.tool.can_cancel
+    }
+
     /// The places in the news of what it changed, over every time it ran.
     pub fn changes(&self, news: &News) -> impl Iterator<Item = usize> + Clone {
         let new = self.since.unwrap_or(news.items.len())..news.items.len();
@@ -173,7 +177,7 @@ impl Runner {
                 job.state = State::Running;
             }
             Err(error) => {
-                job.log.lines.push(format!("error: could not start: {error}"));
+                job.log.add(&format!("error: could not start: {error}"));
                 job.state = State::Failed;
             }
         }
@@ -214,7 +218,7 @@ impl Runner {
             return self.reset(i);
         }
         if let Some(error) = news.failures.remove(job.tool.name.as_str()) {
-            job.log.lines.push(format!("warning: could not tell what changed: {error}"));
+            job.log.add(&format!("warning: could not tell what changed: {error}"));
         }
         let hide = &news.config.settings.hide;
         let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
@@ -236,12 +240,10 @@ impl Runner {
 
     pub fn cancel(&mut self, i: usize) {
         let job = &mut self.jobs[i];
-        match job.state {
-            State::Waiting => job.state = State::Cancelled,
-            State::Running if job.tool.can_cancel && job.cancelled.is_none() => {
-                job.cancelled = Some(Instant::now());
-            }
-            _ => {}
+        if job.state == State::Waiting {
+            job.state = State::Cancelled;
+        } else if job.can_cancel() {
+            job.cancelled.get_or_insert_with(Instant::now);
         }
     }
 
@@ -307,6 +309,12 @@ pub struct Log {
 impl Log {
     fn new(path: PathBuf) -> Log {
         Log { path, lines: Vec::new(), offset: 0, partial: Vec::new() }
+    }
+
+    /// Adds what the command did not print, below even an unfinished last line.
+    fn add(&mut self, text: &str) {
+        self.lines = self.all_lines().chain(text.lines().map(Into::into)).collect();
+        self.partial.clear();
     }
 
     fn read_new(&mut self) -> io::Result<()> {
@@ -531,6 +539,20 @@ mod tests {
         );
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
+    }
+
+    #[test]
+    fn why_a_listing_failed_is_added_below_the_log() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.runner(
+            "[tool]\nversions = '''printf '\\033[31mno list\\033[0m\\ntry again\\n' >&2; exit 1'''\n\
+             update = 'printf unfinished'",
+        );
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        let lines = &runner.jobs[0].log.lines;
+        let warning = "warning: could not tell what changed: no list";
+        assert_eq!(lines, &["unfinished", warning, "try again"]);
+        assert_eq!(runner.jobs[0].notices, [warning]);
     }
 
     #[test]

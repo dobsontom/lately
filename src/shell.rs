@@ -7,6 +7,8 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 
+use crate::text::clean;
+
 /// A command line for `sh`, with nothing to read. git would otherwise ask for a
 /// password on the terminal itself, over whatever is drawn there.
 pub fn shell(command: &str) -> Command {
@@ -42,7 +44,7 @@ pub fn answer(command: &mut Command, input: &str) -> Result<String> {
     let only_complains = printed.trim().is_empty() && !complaint.trim().is_empty();
     if !output.status.success() || only_complains {
         match [complaint.trim(), printed.trim()].into_iter().find(|text| !text.is_empty()) {
-            Some(complaint) => bail!("{complaint}"),
+            Some(complaint) => bail!("{}", clean(complaint)),
             None => bail!("{program}: {}", output.status),
         }
     }

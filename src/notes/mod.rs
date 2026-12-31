@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Tool};
 use crate::history::Change;
-use crate::text::clean_line;
+use crate::text::clean;
 use crate::{paths, shell, versions};
 pub use breaking::is_breaking;
 use github::{Release, Repo};
@@ -76,9 +76,8 @@ fn find(tool: &Tool, change: &Change) -> Result<Notes> {
         Some(clone) => from_clone(&clone, change, new)?,
         None => from_project(tool, change, new)?,
     };
-    let lines: Vec<String> = text.lines().map(|line| clean_line(line.as_bytes())).collect();
-    let is_breaking = lines.iter().any(|line| is_breaking(line));
-    let mut text = lines.join("\n");
+    let mut text = clean(&text);
+    let is_breaking = text.lines().any(is_breaking);
     if text.trim().is_empty() {
         bail!("{url} says nothing about this");
     }

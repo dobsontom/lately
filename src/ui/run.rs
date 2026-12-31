@@ -46,12 +46,10 @@ impl RunView {
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),
             (KeyCode::Up | KeyCode::Char('k'), _) => self.select(self.selected.saturating_sub(1)),
-            (KeyCode::Char('x'), Some((_, job)))
-                if job.state == State::Running && !job.tool.can_cancel =>
-            {
+            (KeyCode::Char('x'), Some((i, job))) if job.can_cancel() => self.runner.cancel(i),
+            (KeyCode::Char('x'), Some((_, job))) if job.state == State::Running => {
                 return Err(format!("{} is not safe to stop half way", job.tool.name));
             }
-            (KeyCode::Char('x'), Some((i, job))) if !job.state.is_over() => self.runner.cancel(i),
             (KeyCode::Char('x'), _) => {
                 return Err("select a running or waiting step to cancel it".into());
             }
@@ -100,9 +98,7 @@ impl RunView {
         let mut hints = Vec::new();
         match self.selected_job().map(|i| &self.runner.jobs[i]) {
             Some(job) if job.state.is_over() => hints.push(("r", "run again")),
-            Some(job) if job.state == State::Waiting || job.tool.can_cancel => {
-                hints.push(("x", "cancel"));
-            }
+            Some(job) if job.can_cancel() => hints.push(("x", "cancel")),
             _ => {}
         }
         let unfinished = |state| matches!(state, State::Failed | State::Cancelled);
