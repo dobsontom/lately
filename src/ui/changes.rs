@@ -3,6 +3,7 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -20,6 +21,8 @@ const LIST_WIDTH: u16 = 44;
 /// How long a selection rests before its notes are fetched, so moving down the
 /// list does not fetch everything on the way.
 const REST: Duration = Duration::from_millis(200);
+
+const RECENT: SignedDuration = SignedDuration::from_mins(15);
 
 #[derive(Default)]
 pub struct ChangesView {
@@ -187,13 +190,22 @@ impl ChangesView {
         let selected = self.selected(news);
         let width = usize::from(area.width).saturating_sub(4);
         let mut rows = Vec::new();
-        let mut last_day = None;
+        let now = Timestamp::now();
+        let mut section = String::new();
         for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
-            let day = text::day(change.time);
-            if last_day.replace(day) != Some(day) {
-                rows.push(text::day_name(day).bold().into());
+            let its_section = if now.duration_since(change.time) < RECENT {
+                "recent".to_string()
+            } else {
+                text::day_name(text::day(change.time))
+            };
+            if its_section != section {
+                if !rows.is_empty() {
+                    rows.push(Line::default());
+                }
+                rows.push(its_section.clone().bold().into());
+                section = its_section;
             }
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));
@@ -219,7 +231,7 @@ impl ChangesView {
             "" => "changes".to_string(),
             filter => format!("changes matching {filter}"),
         };
-        // The padding keeps a day's heading in view with its first change.
+        // The padding keeps a section's heading in view with its first change.
         let changes = list(&title, rows, news.config.settings.highlight).scroll_padding(1);
         frame.render_stateful_widget(changes, area, &mut self.list);
     }
