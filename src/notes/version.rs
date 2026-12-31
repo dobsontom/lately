@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn versions_sort_by_number_and_then_by_letter() {
         let sorted = ["3.7c", "3.8", "3.8a", "3.8b", "3.9", "3.10"];
-        assert!(sorted.is_sorted_by_key(|text| Version::parse(text)));
+        assert!(sorted.is_sorted_by(|a, b| Version::parse(a) < Version::parse(b)));
         assert!(Version::parse("2026-11-30") < Version::parse("2026-12-14"));
     }
 

@@ -55,11 +55,13 @@ mod tests {
     #[test]
     fn a_changelog_is_cut_to_the_versions_passed_through() {
         let tmux = "CHANGES FROM 3.8a TO 3.8b\n\n* Fix kill-window.\n\nCHANGES FROM 3.8 TO 3.8a\n\n\
-                    * Fix a crash\n  in 3.7.\n\nCHANGES FROM 3.7c TO 3.8\n\n* Old.\n";
+                    * Fix a crash\n  from 3.7\n\nCHANGES FROM 3.7c TO 3.8\n\n* Old.\n";
         let newest = "CHANGES FROM 3.8a TO 3.8b\n\n* Fix kill-window.\n";
         assert_eq!(cut(tmux, "3.8a", "3.8b"), newest);
         assert_eq!(cut(tmux, "", "3.8b"), newest);
-        assert!(cut(tmux, "3.8", "3.8b").ends_with("* Fix a crash\n  in 3.7.\n"));
+        let older = "CHANGES FROM 3.8 TO 3.8a\n\n* Fix a crash\n  from 3.7\n";
+        assert_eq!(cut(tmux, "3.8", "3.8b"), format!("{newest}\n{older}"));
+        assert_eq!(cut(tmux, "3.8", "3.8a"), older);
         assert_eq!(cut(tmux, "3.8b", "3.9"), "");
     }
 

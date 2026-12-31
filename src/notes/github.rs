@@ -198,5 +198,8 @@ mod tests {
         assert_eq!(find(pypi, "dbt-mcp").unwrap(), "dbt-labs/dbt_mcp");
         assert_eq!(find("git@github.com:sharkdp/fd.git", "fd-find").unwrap(), "sharkdp/fd");
         assert_eq!(find("https://github.com/sponsors/sharkdp https://zsh.org", "zsh"), None);
+        let gdb = r#"{"homepage":"https://www.gnu.org/software/gdb/","resolves":[{"type":"defect",
+            "id":"https://github.com/Homebrew/homebrew-core/issues/224294"}]}"#;
+        assert_eq!(find(gdb, "gdb"), None);
     }
 }

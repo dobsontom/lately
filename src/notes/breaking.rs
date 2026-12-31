@@ -53,6 +53,7 @@ mod tests {
         for line in [
             "fix: stop shouting! at people",
             "Thanks to everyone who helped! Read on: https://a.b",
+            "Say hello to v2.0!: a look at what is new",
             "### Line breaks",
             "There are no known breaking changes in this release",
             "This is not a breaking change",

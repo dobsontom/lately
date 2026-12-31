@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn every_release_passed_through_counts_and_no_other() {
-        let atuin = ["v18.29.0", "v18.30.0", "v18.30.1", "v18.31.0", "v18.31.0-beta.1"];
+        let atuin = ["v18.29.0", "v18.30.0-beta.1", "v18.30.0", "v18.30.1", "v18.31.0"];
         let (old, between) = passed(&atuin, "atuin", "18.29.0", "18.31.0");
         assert_eq!(old.unwrap(), "v18.29.0");
         assert_eq!(between, ["v18.30.0", "v18.30.1", "v18.31.0"]);
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_shared_repo_is_read_by_the_packages_own_tags() {
-        let tags = ["cli@2.0.0", "cli@2.1.0", "core@2.0.0", "core@2.0.5", "core@2.1.0"];
+        let tags = ["cli@2.0.3", "cli@2.1.0", "core@2.0.0", "core@2.0.5", "core@2.1.0"];
         let (old, between) = passed(&tags, "core", "2.0.0", "2.1.0");
         assert_eq!(
             (old.unwrap().as_str(), between),
