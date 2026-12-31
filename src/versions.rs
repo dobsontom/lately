@@ -90,7 +90,11 @@ fn is_version(word: &str) -> bool {
     !major.is_empty() && major.chars().all(|c| c.is_ascii_digit())
 }
 
-pub fn is_commit(version: &str) -> bool {
+pub fn short(version: &str) -> &str {
+    if version.len() >= 40 && is_commit(version) { &version[..7] } else { version }
+}
+
+fn is_commit(version: &str) -> bool {
     version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -104,6 +108,17 @@ mod tests {
 
     fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
         expected.iter().map(|&(name, version)| (name.into(), version.into())).collect()
+    }
+
+    #[test]
+    fn a_listing_that_fails_inside_a_pipe_is_not_an_empty_one() {
+        let look = |command: &str| {
+            let versions = Some(command.to_string());
+            read(&Tool { versions, ..Tool::default() })
+        };
+        let error = look("{ echo no network >&2; false; } | cat").unwrap_err();
+        assert_eq!(error.to_string(), "no network");
+        assert_eq!(look("true | cat").unwrap(), Versions::new());
     }
 
     #[test]
@@ -134,13 +149,8 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_that_fails_inside_a_pipe_is_not_an_empty_one() {
-        let look = |command: &str| {
-            let versions = Some(command.to_string());
-            read(&Tool { versions, ..Tool::default() })
-        };
-        let error = look("{ echo no network >&2; false; } | cat").unwrap_err();
-        assert_eq!(error.to_string(), "no network");
-        assert_eq!(look("true | cat").unwrap(), Versions::new());
+    fn a_commit_is_cut_short_and_a_date_is_not() {
+        assert_eq!(short("f6a3e8d2c1b09f87e6d5c4b3a29180f7e6d5c4b3"), "f6a3e8d");
+        assert_eq!(short("20261106"), "20261106");
     }
 }

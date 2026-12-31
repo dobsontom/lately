@@ -18,15 +18,15 @@ use crate::shell;
 const API: &str = "https://api.github.com/";
 const MAX_BODY: u64 = 64 << 20;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Repo(String);
-
 #[derive(Deserialize)]
 pub struct Release {
     pub tag_name: String,
     pub body: Option<String>,
     pub prerelease: bool,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repo(String);
 
 impl Repo {
     /// The repo a text is most likely about: the one with the package's name, or
@@ -63,14 +63,14 @@ impl Repo {
         format!("https://github.com/{}", self.0)
     }
 
+    pub fn compare_url(&self, old: &str, new: &str) -> String {
+        format!("{}/compare/{old}...{new}", self.url())
+    }
+
     /// Through git, which GitHub does not count against an hourly limit.
     pub fn tags(&self) -> Result<Vec<String>> {
         let refs = shell::git(Path::new("."), &["ls-remote", "--tags", "--refs", &self.url()])?;
         Ok(refs.lines().filter_map(|line| Some(line.split_once("refs/tags/")?.1.into())).collect())
-    }
-
-    pub fn compare_url(&self, old: &str, new: &str) -> String {
-        format!("{}/compare/{old}...{new}", self.url())
     }
 
     /// The newest first.

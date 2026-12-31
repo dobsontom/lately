@@ -1,7 +1,7 @@
 //! Runs each tool's update once those it waits for are over, and follows it.
 
 use std::fs::{self, File, TryLockError};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::io;
 use std::mem;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,17 @@ use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 use crate::config::{Config, Tool};
 use crate::history::{Change, Store};
+use crate::log::Log;
 use crate::news::News;
-use crate::text::{clean_line, notice};
+use crate::text::notice;
 use crate::{shell, versions};
+
+/// How long after a cancel each signal goes out.
+const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
+    (Duration::ZERO, Signal::INT),
+    (Duration::from_secs(3), Signal::TERM),
+    (Duration::from_secs(8), Signal::KILL),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -62,21 +70,21 @@ pub struct Job {
 impl Job {
     fn new(tool: &'static Tool, command: &'static str, log: PathBuf) -> Job {
         Job {
+            tool,
+            looks_at: vec![tool],
+            command,
             state: State::Idle,
             log: Log::new(log),
             notices: Vec::new(),
             suspects: Vec::new(),
             since: 0,
             changes: Vec::new(),
-            looks_at: vec![tool],
             started: Instant::now(),
             elapsed: Duration::ZERO,
             child: None,
             ending: None,
             cancelled: None,
             signals_sent: 0,
-            tool,
-            command,
         }
     }
 
@@ -103,13 +111,6 @@ pub struct Runner {
     /// Held from the first step this runs until it is closed.
     lock: Option<File>,
 }
-
-/// How long after a cancel each signal goes out.
-const CANCEL_SIGNALS: [(Duration, Signal); 3] = [
-    (Duration::ZERO, Signal::INT),
-    (Duration::from_secs(3), Signal::TERM),
-    (Duration::from_secs(8), Signal::KILL),
-];
 
 impl Runner {
     pub fn new(config: &'static Config, store: &'static Store, is_detached: bool) -> Runner {
@@ -175,6 +176,40 @@ impl Runner {
         Ok(())
     }
 
+    fn reset(&mut self, i: usize) {
+        let job = &mut self.jobs[i];
+        *job = Job {
+            state: State::Waiting,
+            changes: mem::take(&mut job.changes),
+            looks_at: mem::take(&mut job.looks_at),
+            ..Job::new(job.tool, job.command, job.log.path.clone())
+        };
+    }
+
+    pub fn retry_failed(&mut self) -> Result<()> {
+        for i in 0..self.jobs.len() {
+            if matches!(self.jobs[i].state, State::Failed | State::Cancelled) {
+                self.run(Some(i))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn cancel(&mut self, i: usize) {
+        let job = &mut self.jobs[i];
+        if job.state == State::Waiting {
+            job.state = State::Cancelled;
+        } else if job.can_cancel() {
+            job.cancelled.get_or_insert_with(Instant::now);
+        }
+    }
+
+    pub fn cancel_all(&mut self) {
+        for i in 0..self.jobs.len() {
+            self.cancel(i);
+        }
+    }
+
     /// Starts and ends steps. One whose tool is still being looked at waits, so
     /// what someone else changed since the last look is not put down to it.
     pub fn tick(&mut self, news: &mut News) {
@@ -195,18 +230,6 @@ impl Runner {
                 _ => {}
             }
         }
-    }
-
-    pub fn is_done(&self) -> bool {
-        self.jobs.iter().all(|job| job.state.is_over())
-    }
-
-    pub fn has_run(&self) -> bool {
-        self.jobs.iter().any(|job| job.state != State::Idle)
-    }
-
-    pub fn passed(&self) -> bool {
-        self.jobs.iter().all(|job| matches!(job.state, State::Idle | State::Passed))
     }
 
     /// The steps a waiting one cannot start before.
@@ -299,38 +322,16 @@ impl Runner {
         }
     }
 
-    pub fn cancel(&mut self, i: usize) {
-        let job = &mut self.jobs[i];
-        if job.state == State::Waiting {
-            job.state = State::Cancelled;
-        } else if job.can_cancel() {
-            job.cancelled.get_or_insert_with(Instant::now);
-        }
+    pub fn is_done(&self) -> bool {
+        self.jobs.iter().all(|job| job.state.is_over())
     }
 
-    pub fn cancel_all(&mut self) {
-        for i in 0..self.jobs.len() {
-            self.cancel(i);
-        }
+    pub fn has_run(&self) -> bool {
+        self.jobs.iter().any(|job| job.state != State::Idle)
     }
 
-    fn reset(&mut self, i: usize) {
-        let job = &mut self.jobs[i];
-        *job = Job {
-            state: State::Waiting,
-            changes: mem::take(&mut job.changes),
-            looks_at: mem::take(&mut job.looks_at),
-            ..Job::new(job.tool, job.command, job.log.path.clone())
-        };
-    }
-
-    pub fn retry_failed(&mut self) -> Result<()> {
-        for i in 0..self.jobs.len() {
-            if matches!(self.jobs[i].state, State::Failed | State::Cancelled) {
-                self.run(Some(i))?;
-            }
-        }
-        Ok(())
+    pub fn passed(&self) -> bool {
+        self.jobs.iter().all(|job| matches!(job.state, State::Idle | State::Passed))
     }
 }
 
@@ -354,49 +355,6 @@ fn spawn(command: &str, log: &Path, is_detached: bool) -> io::Result<Child> {
     command.spawn()
 }
 
-/// A step's log file, read as it grows.
-pub struct Log {
-    pub path: PathBuf,
-    pub lines: Vec<String>,
-    offset: u64,
-    partial: Vec<u8>,
-}
-
-impl Log {
-    fn new(path: PathBuf) -> Log {
-        Log { path, lines: Vec::new(), offset: 0, partial: Vec::new() }
-    }
-
-    /// Adds what the command did not print, below even an unfinished last line.
-    fn add(&mut self, text: &str) {
-        self.lines = self.all_lines().chain(text.lines().map(Into::into)).collect();
-        self.partial.clear();
-    }
-
-    fn read_new(&mut self) -> io::Result<()> {
-        let mut file = BufReader::new(File::open(&self.path)?);
-        // On Linux, `>/dev/stderr` empties the log.
-        if file.get_ref().metadata()?.len() < self.offset {
-            self.offset = 0;
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        loop {
-            self.offset += file.read_until(b'\n', &mut self.partial)? as u64;
-            let Some(line) = self.partial.strip_suffix(b"\n") else {
-                return Ok(());
-            };
-            self.lines.push(clean_line(line));
-            self.partial.clear();
-        }
-    }
-
-    /// The last line too, while it is still being written.
-    pub fn all_lines(&self) -> impl Iterator<Item = String> {
-        let partial = (!self.partial.is_empty()).then(|| clean_line(&self.partial));
-        self.lines.iter().cloned().chain(partial)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,20 +369,6 @@ mod tests {
             Sandbox { dir: tempfile::tempdir().unwrap() }
         }
 
-        fn idle_runner(&self, config: &str) -> (Runner, News) {
-            let config = config.replace("$D", self.dir.path().to_str().unwrap());
-            let store = Store::open(self.dir.path().join("state")).unwrap();
-            let (config, store) =
-                (Box::leak(Box::new(Config::parse(&config).unwrap())), Box::leak(Box::new(store)));
-            (Runner::new(config, store, true), News::load(config, store))
-        }
-
-        fn try_runner(&self, config: &str) -> Result<(Runner, News)> {
-            let (mut runner, news) = self.idle_runner(config);
-            runner.run(None)?;
-            Ok((runner, news))
-        }
-
         /// A runner for a config in which $D is the sandbox's own folder. Tried
         /// until it starts, since a process another test is starting shares the
         /// last runner's lock until its exec.
@@ -437,6 +381,20 @@ mod tests {
                 }
                 thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        fn try_runner(&self, config: &str) -> Result<(Runner, News)> {
+            let (mut runner, news) = self.idle_runner(config);
+            runner.run(None)?;
+            Ok((runner, news))
+        }
+
+        fn idle_runner(&self, config: &str) -> (Runner, News) {
+            let config = config.replace("$D", self.dir.path().to_str().unwrap());
+            let store = Store::open(self.dir.path().join("state")).unwrap();
+            let (config, store) =
+                (Box::leak(Box::new(Config::parse(&config).unwrap())), Box::leak(Box::new(store)));
+            (Runner::new(config, store, true), News::load(config, store))
         }
 
         fn read(&self, file: &str) -> String {
@@ -460,6 +418,34 @@ mod tests {
     }
 
     #[test]
+    fn nothing_runs_until_asked_and_then_only_that_step_and_the_check() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.idle_runner(
+            "[settings]\ncheck = 'echo check >>$D/order'\n\
+             [first]\nupdate = 'echo first >>$D/order'\n\
+             [second]\nafter = 'first'\nupdate = 'echo second >>$D/order'",
+        );
+        news.wait();
+        runner.tick(&mut news);
+        assert!(!runner.has_run());
+        runner.run(Some(1)).unwrap();
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        assert_eq!(sandbox.read("order"), "second\ncheck");
+        assert!(runner.passed());
+    }
+
+    #[test]
+    fn only_one_update_runs_at_a_time() {
+        let sandbox = Sandbox::new();
+        let config = "[tool]\nupdate = 'true'";
+        let first = sandbox.runner(config);
+        let second = sandbox.try_runner(config).err().unwrap();
+        assert_eq!(second.to_string(), "another update is still running");
+        drop(first);
+        sandbox.runner(config);
+    }
+
+    #[test]
     fn a_step_starts_once_what_it_waits_for_is_over_even_if_that_failed() {
         let sandbox = Sandbox::new();
         let (mut runner, mut news) = sandbox.runner(
@@ -470,6 +456,36 @@ mod tests {
         assert_eq!(sandbox.read("order"), "first\nlast");
         assert_eq!(runner.jobs[0].state, State::Failed);
         assert_eq!(runner.jobs[1].state, State::Passed);
+    }
+
+    #[test]
+    fn cancelling_a_step_ends_everything_it_started() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.runner(
+            "[slow]\nupdate = '''sh -c 'echo $$ >$D/pid; exec sleep 30'; true'''\n\
+             [next]\nafter = 'slow'\nupdate = 'echo ran >$D/next'",
+        );
+        tick_until(&mut runner, &mut news, |_| !sandbox.read("pid").is_empty());
+        runner.cancel(0);
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        assert_eq!(runner.jobs[0].state, State::Cancelled);
+        assert_eq!(sandbox.read("next"), "ran");
+        let pid = sandbox.read("pid").parse().ok().and_then(Pid::from_raw).unwrap();
+        assert!(rustix::process::test_kill_process(pid).is_err(), "it outlived its step");
+    }
+
+    #[test]
+    fn no_line_is_lost_when_a_command_opens_its_log_again() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.runner(
+            "[tool]\nupdate = 'echo a long first line; echo second >>/dev/stderr; echo third; \
+             until [ -e $D/seen ]; do sleep 0.01; done; echo hi >/dev/stderr; echo last'",
+        );
+        tick_until(&mut runner, &mut news, |runner| runner.jobs[0].log.lines.len() == 3);
+        fs::write(sandbox.dir.path().join("seen"), "").unwrap();
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        let lines = &runner.jobs[0].log.lines;
+        assert_eq!(lines, &["a long first line", "second", "third", "hi", "last"]);
     }
 
     #[test]
@@ -538,67 +554,28 @@ mod tests {
     }
 
     #[test]
-    fn a_check_runs_again_after_a_step_run_again_while_it_ran() {
+    fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
         let sandbox = Sandbox::new();
         let (mut runner, mut news) = sandbox.runner(
-            "[settings]\ncheck = 'echo check >>$D/order; until [ -e $D/go ]; do sleep 0.01; done'\n\
-             [tool]\nupdate = 'echo tool >>$D/order'",
+            "[settings]\nhide = 'kernel'\n\
+             [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
         );
-        tick_until(&mut runner, &mut news, |_| sandbox.read("order") == "tool\ncheck");
-        runner.run(Some(0)).unwrap();
-        tick_until(&mut runner, &mut news, |runner| {
-            sandbox.read("order") == "tool\ncheck\ntool" && runner.jobs[0].state.is_over()
-        });
-        fs::write(sandbox.dir.path().join("go"), "").unwrap();
         tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(sandbox.read("order"), "tool\ncheck\ntool\ncheck");
+        assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
     }
 
     #[test]
-    fn nothing_runs_until_asked_and_then_only_that_step_and_the_check() {
-        let sandbox = Sandbox::new();
-        let (mut runner, mut news) = sandbox.idle_runner(
-            "[settings]\ncheck = 'echo check >>$D/order'\n\
-             [first]\nupdate = 'echo first >>$D/order'\n\
-             [second]\nafter = 'first'\nupdate = 'echo second >>$D/order'",
-        );
-        news.wait();
-        runner.tick(&mut news);
-        assert!(!runner.has_run());
-        runner.run(Some(1)).unwrap();
-        tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(sandbox.read("order"), "second\ncheck");
-        assert!(runner.passed());
-    }
-
-    #[test]
-    fn cancelling_a_step_ends_everything_it_started() {
+    fn why_a_listing_failed_is_added_below_the_log() {
         let sandbox = Sandbox::new();
         let (mut runner, mut news) = sandbox.runner(
-            "[slow]\nupdate = '''sh -c 'echo $$ >$D/pid; exec sleep 30'; true'''\n\
-             [next]\nafter = 'slow'\nupdate = 'echo ran >$D/next'",
+            "[tool]\nversions = '''printf '\\033[31mno list\\033[0m\\ntry again\\n' >&2; exit 1'''\n\
+             update = 'printf unfinished'",
         );
-        tick_until(&mut runner, &mut news, |_| !sandbox.read("pid").is_empty());
-        runner.cancel(0);
-        tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(runner.jobs[0].state, State::Cancelled);
-        assert_eq!(sandbox.read("next"), "ran");
-        let pid = sandbox.read("pid").parse().ok().and_then(Pid::from_raw).unwrap();
-        assert!(rustix::process::test_kill_process(pid).is_err(), "it outlived its step");
-    }
-
-    #[test]
-    fn no_line_is_lost_when_a_command_opens_its_log_again() {
-        let sandbox = Sandbox::new();
-        let (mut runner, mut news) = sandbox.runner(
-            "[tool]\nupdate = 'echo a long first line; echo second >>/dev/stderr; echo third; \
-             until [ -e $D/seen ]; do sleep 0.01; done; echo hi >/dev/stderr; echo last'",
-        );
-        tick_until(&mut runner, &mut news, |runner| runner.jobs[0].log.lines.len() == 3);
-        fs::write(sandbox.dir.path().join("seen"), "").unwrap();
         tick_until(&mut runner, &mut news, Runner::is_done);
         let lines = &runner.jobs[0].log.lines;
-        assert_eq!(lines, &["a long first line", "second", "third", "hi", "last"]);
+        let warning = "warning: could not tell what changed in tool: no list";
+        assert_eq!(lines, &["unfinished", warning, "try again"]);
+        assert_eq!(runner.jobs[0].notices, [warning]);
     }
 
     #[test]
@@ -625,38 +602,19 @@ mod tests {
     }
 
     #[test]
-    fn a_warning_shows_from_a_step_that_passed_unless_it_is_hidden() {
+    fn a_check_runs_again_after_a_step_run_again_while_it_ran() {
         let sandbox = Sandbox::new();
         let (mut runner, mut news) = sandbox.runner(
-            "[settings]\nhide = 'kernel'\n\
-             [tool]\nupdate = 'echo Warning: old kernel; echo Warning: low disk; echo fine'",
+            "[settings]\ncheck = 'echo check >>$D/order; until [ -e $D/go ]; do sleep 0.01; done'\n\
+             [tool]\nupdate = 'echo tool >>$D/order'",
         );
+        tick_until(&mut runner, &mut news, |_| sandbox.read("order") == "tool\ncheck");
+        runner.run(Some(0)).unwrap();
+        tick_until(&mut runner, &mut news, |runner| {
+            sandbox.read("order") == "tool\ncheck\ntool" && runner.jobs[0].state.is_over()
+        });
+        fs::write(sandbox.dir.path().join("go"), "").unwrap();
         tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
-    }
-
-    #[test]
-    fn why_a_listing_failed_is_added_below_the_log() {
-        let sandbox = Sandbox::new();
-        let (mut runner, mut news) = sandbox.runner(
-            "[tool]\nversions = '''printf '\\033[31mno list\\033[0m\\ntry again\\n' >&2; exit 1'''\n\
-             update = 'printf unfinished'",
-        );
-        tick_until(&mut runner, &mut news, Runner::is_done);
-        let lines = &runner.jobs[0].log.lines;
-        let warning = "warning: could not tell what changed in tool: no list";
-        assert_eq!(lines, &["unfinished", warning, "try again"]);
-        assert_eq!(runner.jobs[0].notices, [warning]);
-    }
-
-    #[test]
-    fn only_one_update_runs_at_a_time() {
-        let sandbox = Sandbox::new();
-        let config = "[tool]\nupdate = 'true'";
-        let first = sandbox.runner(config);
-        let second = sandbox.try_runner(config).err().unwrap();
-        assert_eq!(second.to_string(), "another update is still running");
-        drop(first);
-        sandbox.runner(config);
+        assert_eq!(sandbox.read("order"), "tool\ncheck\ntool\ncheck");
     }
 }

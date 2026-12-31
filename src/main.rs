@@ -3,6 +3,7 @@
 mod config;
 mod explain;
 mod history;
+mod log;
 mod news;
 mod notes;
 mod paths;
@@ -83,35 +84,6 @@ fn run(cli: Cli) -> Result<bool> {
     Ok(update_plainly(news, runner))
 }
 
-/// With no terminal to draw on: each step as it ends, and then what they did.
-fn update_plainly(mut news: News, mut runner: Runner) -> bool {
-    const FAILURE_LINES: usize = 40;
-    const TICK: Duration = Duration::from_millis(20);
-    /// How long to wait to hear whether anything it brought breaks.
-    const NOTES_WAIT: Duration = Duration::from_secs(5);
-    let mut left: Vec<usize> = (0..runner.jobs.len()).collect();
-    while !left.is_empty() {
-        news.tick();
-        runner.tick(&mut news);
-        for i in left.extract_if(.., |&mut i| runner.jobs[i].state.is_over()) {
-            let job = &runner.jobs[i];
-            let time = text::duration(job.elapsed);
-            let icon = report::icon(job.state).content;
-            report::say(format_args!("{icon} {} {time}", job.tool.name));
-        }
-        thread::sleep(TICK);
-    }
-    let done = Instant::now();
-    let own: Vec<_> = runner.jobs.iter().flat_map(|job| &job.changes).collect();
-    while news.checking().any(|i| own.contains(&&i)) && done.elapsed() < NOTES_WAIT {
-        news.tick();
-        thread::sleep(TICK);
-    }
-    report::say("");
-    report::print(&runner, &news, FAILURE_LINES);
-    runner.passed()
-}
-
 fn load_config(path: &Path) -> Result<Config> {
     let text = fs::read_to_string(path).with_context(|| {
         let help = concat!(env!("CARGO_PKG_REPOSITORY"), "#configuration");
@@ -141,4 +113,33 @@ fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
     let notes = notes::fetch(news.config, change)?;
     println!("{} {}\n{}\n\n{}", change.name, change.versions(), notes.url, notes.text);
     Ok(())
+}
+
+/// With no terminal to draw on: each step as it ends, and then what they did.
+fn update_plainly(mut news: News, mut runner: Runner) -> bool {
+    const FAILURE_LINES: usize = 40;
+    const TICK: Duration = Duration::from_millis(20);
+    /// How long to wait to hear whether anything it brought breaks.
+    const NOTES_WAIT: Duration = Duration::from_secs(5);
+    let mut left: Vec<usize> = (0..runner.jobs.len()).collect();
+    while !left.is_empty() {
+        news.tick();
+        runner.tick(&mut news);
+        for i in left.extract_if(.., |&mut i| runner.jobs[i].state.is_over()) {
+            let job = &runner.jobs[i];
+            let time = text::duration(job.elapsed);
+            let icon = report::icon(job.state).content;
+            report::say(format_args!("{icon} {} {time}", job.tool.name));
+        }
+        thread::sleep(TICK);
+    }
+    let done = Instant::now();
+    let own: Vec<_> = runner.jobs.iter().flat_map(|job| &job.changes).collect();
+    while news.checking().any(|i| own.contains(&&i)) && done.elapsed() < NOTES_WAIT {
+        news.tick();
+        thread::sleep(TICK);
+    }
+    report::say("");
+    report::print(&runner, &news, FAILURE_LINES);
+    runner.passed()
 }

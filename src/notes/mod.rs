@@ -176,19 +176,23 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
     Ok((text, url))
 }
 
-fn from_changelog(
-    repo: &Repo,
-    tag: &str,
-    old: &Version,
-    new: &Version,
-) -> Result<Option<(String, String)>> {
-    for file in repo.files(tag)?.iter().filter(|file| changelog::is_changelog(file)) {
-        let (text, url) = repo.file(tag, file)?;
-        if let Some(text) = changelog::between(&text, old, new) {
-            return Ok(Some((text, url)));
-        }
-    }
-    Ok(None)
+fn repo(tool: &Tool, package: &str) -> Result<Repo> {
+    let source = tool.source(package).with_context(|| {
+        format!("[{}] has no `source` to say where its release notes are", tool.name)
+    })?;
+    let source = shell::fill(source, package)?;
+    let is_address =
+        |text: &str| text.starts_with("https://") && !text.contains(char::is_whitespace);
+    let found = if is_address(&source) {
+        source.clone()
+    } else {
+        shell::capture(&mut shell::shell(&source))?.trim().to_string()
+    };
+    let repo = match Repo::mentioned_in(&found, package) {
+        None if is_address(&found) => Repo::mentioned_in(&github::get(&found)?, package),
+        repo => repo,
+    };
+    repo.with_context(|| format!("`{source}` leads to no GitHub repo"))
 }
 
 /// The tags to compare: the last at or before `old`, or before the installed
@@ -223,23 +227,19 @@ fn is_passed(release: &Release, old: &Version, new_tag: &str, new: &Version) -> 
     is_between || release.tag_name == new_tag
 }
 
-fn repo(tool: &Tool, package: &str) -> Result<Repo> {
-    let source = tool.source(package).with_context(|| {
-        format!("[{}] has no `source` to say where its release notes are", tool.name)
-    })?;
-    let source = shell::fill(source, package)?;
-    let is_address =
-        |text: &str| text.starts_with("https://") && !text.contains(char::is_whitespace);
-    let found = if is_address(&source) {
-        source.clone()
-    } else {
-        shell::capture(&mut shell::shell(&source))?.trim().to_string()
-    };
-    let repo = match Repo::mentioned_in(&found, package) {
-        None if is_address(&found) => Repo::mentioned_in(&github::get(&found)?, package),
-        repo => repo,
-    };
-    repo.with_context(|| format!("`{source}` leads to no GitHub repo"))
+fn from_changelog(
+    repo: &Repo,
+    tag: &str,
+    old: &Version,
+    new: &Version,
+) -> Result<Option<(String, String)>> {
+    for file in repo.files(tag)?.iter().filter(|file| changelog::is_changelog(file)) {
+        let (text, url) = repo.file(tag, file)?;
+        if let Some(text) = changelog::between(&text, old, new) {
+            return Ok(Some((text, url)));
+        }
+    }
+    Ok(None)
 }
 
 fn body(release: &Release) -> &str {
@@ -280,6 +280,15 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_becomes_an_address_for_a_browser() {
+        assert_eq!(web_address("git@a.org:owner/repo.git"), "https://a.org/owner/repo.git");
+        assert_eq!(web_address("ssh://git@a.org/owner/repo"), "https://a.org/owner/repo");
+        assert_eq!(web_address("https://me:secret@a.org/repo"), "https://a.org/repo");
+        assert_eq!(web_address("https://a.org/repo"), "https://a.org/repo");
+        assert_eq!(web_address("/home/me/a@b/repo"), "/home/me/a@b/repo");
+    }
+
+    #[test]
     fn every_release_passed_through_counts_and_no_other() {
         let atuin = ["v18.29.0", "v18.30.0-beta.1", "v18.30.0", "v18.30.1", "v18.31.0"];
         let (old, between) = passed(&atuin, "atuin", "18.29.0", "18.31.0");
@@ -293,15 +302,6 @@ mod tests {
         let tmux = ["3.7c", "3.8", "3.8a", "3.8b", "3.9-rc"];
         assert_eq!(passed(&tmux, "tmux", "3.8", "3.8b").1, ["3.8a", "3.8b"]);
         assert_eq!(passed(&atuin, "atuin", "18.30.0", "18.31.0").0.unwrap(), "v18.30.0");
-    }
-
-    #[test]
-    fn a_remote_becomes_an_address_for_a_browser() {
-        assert_eq!(web_address("git@a.org:owner/repo.git"), "https://a.org/owner/repo.git");
-        assert_eq!(web_address("ssh://git@a.org/owner/repo"), "https://a.org/owner/repo");
-        assert_eq!(web_address("https://me:secret@a.org/repo"), "https://a.org/repo");
-        assert_eq!(web_address("https://a.org/repo"), "https://a.org/repo");
-        assert_eq!(web_address("/home/me/a@b/repo"), "/home/me/a@b/repo");
     }
 
     #[test]

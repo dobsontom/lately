@@ -34,15 +34,6 @@ impl<T> Pending<T> {
     }
 }
 
-fn start<T: Send + Sync + 'static>(
-    fetch: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Answer<T> {
-    let answer = Answer::default();
-    let result = Arc::clone(&answer);
-    thread::spawn(move || result.set(fetch().map_err(|error| format!("{error:#}"))));
-    answer
-}
-
 pub struct Item {
     pub change: Change,
     pub notes: Pending<Notes>,
@@ -152,6 +143,11 @@ impl News {
         self.first_unread..self.items.len()
     }
 
+    /// Marks everything up to now as read, for the next time.
+    pub fn mark_read(&self) -> Result<()> {
+        self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
+    }
+
     /// The unread changes to check for breaking ones, newest first.
     fn ahead(&self) -> impl Iterator<Item = usize> {
         self.unread().rev().filter(|&i| self.items[i].can_break()).take(AHEAD)
@@ -200,9 +196,13 @@ impl News {
             explain(config, &change, notes)
         }));
     }
+}
 
-    /// Marks everything up to now as read, for the next time.
-    pub fn mark_read(&self) -> Result<()> {
-        self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
-    }
+fn start<T: Send + Sync + 'static>(
+    fetch: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Answer<T> {
+    let answer = Answer::default();
+    let result = Arc::clone(&answer);
+    thread::spawn(move || result.set(fetch().map_err(|error| format!("{error:#}"))));
+    answer
 }

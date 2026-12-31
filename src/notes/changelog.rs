@@ -37,7 +37,7 @@ pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
     Some(lines[start?..].join("\n"))
 }
 
-/// Whether it opens with a heading of its own for this version.
+/// Whether a release's notes open with a heading of their own for its version.
 pub fn is_titled(text: &str, version: &Version) -> bool {
     let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     level(first) > 0 && self::version(first).as_ref() == Some(version)
@@ -110,6 +110,20 @@ mod tests {
     }
 
     #[test]
+    fn headings_are_read_in_other_common_styles() {
+        let rst = "=========\nCHANGELOG\n=========\n\n2.44.11\n=======\n\n* api-change: a\n\n\
+                   2.44.10\n=======\n\n* api-change: b\n";
+        assert_eq!(cut(rst, "2.44.10", "2.44.11"), "2.44.11\n=======\n\n* api-change: a\n");
+        let release_please = "# Changelog\n\n\
+             ## [2.2.0](https://github.com/a/b/compare/v2.1.1...v2.2.0) (2026-12-30)\n\n* new\n\n\
+             ## [2.1.1](https://github.com/a/b/compare/v2.1.0...v2.1.1) (2026-12-30)\n\n* old\n";
+        assert!(cut(release_please, "2.1.1", "2.2.0").ends_with("(2026-12-30)\n\n* new\n"));
+        let neovim = "Notable changes in Nvim 0.13    *news*\n\n\
+                      For changes in the previous release, see |news-0.12|.\n\nBREAKING CHANGES\n";
+        assert!(cut(neovim, "0.12.7", "0.13.0").ends_with("BREAKING CHANGES"));
+    }
+
+    #[test]
     fn a_release_that_opens_with_its_own_version_is_titled() {
         for (tag, first) in [
             ("v0.27.0", "# v0.27.0"),
@@ -122,19 +136,5 @@ mod tests {
         for first in ["## What's Changed", "## Since v0.26.0", "v0.27.0 is a small release"] {
             assert!(!is_titled(first, &Version::parse("v0.27.0")), "{first}");
         }
-    }
-
-    #[test]
-    fn headings_are_read_in_other_common_styles() {
-        let rst = "=========\nCHANGELOG\n=========\n\n2.44.11\n=======\n\n* api-change: a\n\n\
-                   2.44.10\n=======\n\n* api-change: b\n";
-        assert_eq!(cut(rst, "2.44.10", "2.44.11"), "2.44.11\n=======\n\n* api-change: a\n");
-        let release_please = "# Changelog\n\n\
-             ## [2.2.0](https://github.com/a/b/compare/v2.1.1...v2.2.0) (2026-12-30)\n\n* new\n\n\
-             ## [2.1.1](https://github.com/a/b/compare/v2.1.0...v2.1.1) (2026-12-30)\n\n* old\n";
-        assert!(cut(release_please, "2.1.1", "2.2.0").ends_with("(2026-12-30)\n\n* new\n"));
-        let neovim = "Notable changes in Nvim 0.13    *news*\n\n\
-                      For changes in the previous release, see |news-0.12|.\n\nBREAKING CHANGES\n";
-        assert!(cut(neovim, "0.12.7", "0.13.0").ends_with("BREAKING CHANGES"));
     }
 }

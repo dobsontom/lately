@@ -13,30 +13,83 @@ use crate::news::News;
 use crate::runner::{Job, Runner, State};
 use crate::text::{duration, notice, wrap};
 
-pub fn icon(state: State) -> Span<'static> {
-    match state {
-        State::Idle => " ".into(),
-        State::Waiting | State::Running => "·".dim(),
-        State::Passed => "✓".green(),
-        State::Failed => "✗".red(),
-        State::Cancelled => "⊘".yellow(),
+pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
+    let mut lines = run_lines(runner, news, failure_lines, None);
+    for job in runner.jobs.iter().filter(|job| job.state == State::Running) {
+        let log = job.log.path.display();
+        lines.push(format!("{} is still running: {log}", job.tool.name).into());
+    }
+    let next = if runner.jobs.iter().any(|job| job.state == State::Failed) {
+        " · run it again to retry"
+    } else if runner.jobs.iter().any(|job| !job.changes.is_empty()) {
+        concat!(" · ", env!("CARGO_PKG_NAME"), " for details")
+    } else {
+        ""
+    };
+    let mut last = verdict(runner, news);
+    last.push_span(next.dim());
+    lines.push(last);
+    for line in lines {
+        let styled = line.iter().map(|span| span.style.into_crossterm().apply(&span.content));
+        say(styled.map(|span| span.to_string()).collect::<String>());
+    }
+    print_warnings(news);
+}
+
+/// Prints a line, or goes on without it. An update has to end its steps and
+/// record what they did even where nothing more can be written.
+pub fn say(line: impl Display) {
+    let _ = writeln!(anstream::stdout(), "{line}");
+}
+
+pub fn print_warnings(news: &News) {
+    for (tool, error) in &news.failures {
+        eprintln!("warning: {tool}: {error}");
     }
 }
 
-pub fn change_lines<'a>(changes: impl Iterator<Item = &'a Change> + Clone) -> Vec<Line<'static>> {
-    let width = changes.clone().map(|change| change.name.chars().count()).max().unwrap_or(0);
-    changes
-        .map(|change| Line::from(vec![format!("{:<width$}  ", change.name).into(), amount(change)]))
-        .collect()
-}
+/// The whole run: what needs attention, and then what changed.
+pub fn run_lines(
+    runner: &Runner,
+    news: &News,
+    failure_lines: usize,
+    width: Option<usize>,
+) -> Vec<Line<'static>> {
+    let jobs = &runner.jobs;
+    let changes = jobs.iter().flat_map(|job| &job.changes).map(|&i| &news.items[i]);
+    let mut changes: Vec<_> = changes.map(|item| (item.is_breaking(), &item.change)).collect();
+    changes.sort_by_key(|(is_breaking, _)| !is_breaking);
+    let names = jobs.iter().map(|job| &job.tool.name);
+    let names = names.chain(changes.iter().map(|(_, change)| &change.name));
+    let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
+    let label = |mark: Span<'static>, name: &str| {
+        vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
+    };
 
-fn amount(change: &Change) -> Span<'static> {
-    let text = change.summary();
-    match (&change.old, &change.new) {
-        (None, _) => text.green(),
-        (_, None) => text.red(),
-        _ => text.cyan(),
+    let mut lines = Vec::new();
+    for job in jobs {
+        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, width));
+        for (i, line) in about.enumerate() {
+            let label = match job.state {
+                _ if i > 0 => label(" ".into(), ""),
+                State::Passed => label("!".yellow(), &job.tool.name),
+                state => label(icon(state), &job.tool.name),
+            };
+            lines.push(label.into_iter().chain(line.spans).collect());
+        }
     }
+    if !lines.is_empty() && !changes.is_empty() {
+        lines.push(Line::default());
+    }
+    for (is_breaking, change) in changes {
+        let mark = if is_breaking { "!".yellow().bold() } else { " ".into() };
+        let mut line = label(mark, &change.name);
+        line.push(amount(change));
+        line.extend(is_breaking.then(|| "   breaking change".yellow()));
+        lines.push(line.into());
+    }
+    let fit = |line| wrap(line, name_width + 4, width.unwrap_or(usize::MAX));
+    lines.into_iter().flat_map(fit).collect()
 }
 
 fn outcome(job: &Job) -> Option<Line<'static>> {
@@ -85,54 +138,30 @@ pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
     lines
 }
 
-/// Whether a finished run left nothing to read.
-pub fn all_quiet(runner: &Runner) -> bool {
-    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
-    runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
+pub fn change_lines<'a>(changes: impl Iterator<Item = &'a Change> + Clone) -> Vec<Line<'static>> {
+    let width = changes.clone().map(|change| change.name.chars().count()).max().unwrap_or(0);
+    changes
+        .map(|change| Line::from(vec![format!("{:<width$}  ", change.name).into(), amount(change)]))
+        .collect()
 }
 
-/// The whole run: what needs attention, and then what changed.
-pub fn run_lines(
-    runner: &Runner,
-    news: &News,
-    failure_lines: usize,
-    width: Option<usize>,
-) -> Vec<Line<'static>> {
-    let jobs = &runner.jobs;
-    let changes = jobs.iter().flat_map(|job| &job.changes).map(|&i| &news.items[i]);
-    let mut changes: Vec<_> = changes.map(|item| (item.is_breaking(), &item.change)).collect();
-    changes.sort_by_key(|(is_breaking, _)| !is_breaking);
-    let names = jobs.iter().map(|job| &job.tool.name);
-    let names = names.chain(changes.iter().map(|(_, change)| &change.name));
-    let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
-    let label = |mark: Span<'static>, name: &str| {
-        vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
-    };
+fn amount(change: &Change) -> Span<'static> {
+    let text = change.summary();
+    match (&change.old, &change.new) {
+        (None, _) => text.green(),
+        (_, None) => text.red(),
+        _ => text.cyan(),
+    }
+}
 
-    let mut lines = Vec::new();
-    for job in jobs {
-        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, width));
-        for (i, line) in about.enumerate() {
-            let label = match job.state {
-                _ if i > 0 => label(" ".into(), ""),
-                State::Passed => label("!".yellow(), &job.tool.name),
-                state => label(icon(state), &job.tool.name),
-            };
-            lines.push(label.into_iter().chain(line.spans).collect());
-        }
+pub fn icon(state: State) -> Span<'static> {
+    match state {
+        State::Idle => " ".into(),
+        State::Waiting | State::Running => "·".dim(),
+        State::Passed => "✓".green(),
+        State::Failed => "✗".red(),
+        State::Cancelled => "⊘".yellow(),
     }
-    if !lines.is_empty() && !changes.is_empty() {
-        lines.push(Line::default());
-    }
-    for (is_breaking, change) in changes {
-        let mark = if is_breaking { "!".yellow().bold() } else { " ".into() };
-        let mut line = label(mark, &change.name);
-        line.push(amount(change));
-        line.extend(is_breaking.then(|| "   breaking change".yellow()));
-        lines.push(line.into());
-    }
-    let fit = |line| wrap(line, name_width + 4, width.unwrap_or(usize::MAX));
-    lines.into_iter().flat_map(fit).collect()
 }
 
 pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
@@ -161,37 +190,8 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
     Line::from(vec![verdict.bold(), time.dim()])
 }
 
-pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
-    let mut lines = run_lines(runner, news, failure_lines, None);
-    for job in runner.jobs.iter().filter(|job| job.state == State::Running) {
-        let log = job.log.path.display();
-        lines.push(format!("{} is still running: {log}", job.tool.name).into());
-    }
-    let next = if runner.jobs.iter().any(|job| job.state == State::Failed) {
-        " · run it again to retry"
-    } else if runner.jobs.iter().any(|job| !job.changes.is_empty()) {
-        concat!(" · ", env!("CARGO_PKG_NAME"), " for details")
-    } else {
-        ""
-    };
-    let mut last = verdict(runner, news);
-    last.push_span(next.dim());
-    lines.push(last);
-    for line in lines {
-        let styled = line.iter().map(|span| span.style.into_crossterm().apply(&span.content));
-        say(styled.map(|span| span.to_string()).collect::<String>());
-    }
-    print_warnings(news);
-}
-
-/// Prints a line, or goes on without it. An update has to end its steps and
-/// record what they did even where nothing more can be written.
-pub fn say(line: impl Display) {
-    let _ = writeln!(anstream::stdout(), "{line}");
-}
-
-pub fn print_warnings(news: &News) {
-    for (tool, error) in &news.failures {
-        eprintln!("warning: {tool}: {error}");
-    }
+/// Whether a finished run left nothing to read.
+pub fn all_quiet(runner: &Runner) -> bool {
+    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
+    runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
 }

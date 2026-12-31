@@ -116,10 +116,6 @@ impl App {
         Ok(runner.passed())
     }
 
-    fn has_updates(&self) -> bool {
-        !self.run.runner.jobs.is_empty()
-    }
-
     fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         loop {
             self.tick();
@@ -154,6 +150,10 @@ impl App {
         }
         self.news.tick();
         self.run.runner.tick(&mut self.news);
+    }
+
+    fn has_updates(&self) -> bool {
+        !self.run.runner.jobs.is_empty()
     }
 
     // === Keys ===

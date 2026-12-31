@@ -9,14 +9,6 @@ use ratatui::style::Color;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, MapAccess, Visitor};
 
-#[derive(Debug, Default)]
-pub struct Config {
-    /// In the order the file has them.
-    pub tools: Vec<Tool>,
-    pub settings: Settings,
-}
-
-/// The one table that is not a tool.
 const SETTINGS: &str = "settings";
 
 #[derive(Debug, Default, Deserialize)]
@@ -43,6 +35,16 @@ pub struct Settings {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    /// These two in place of the tool's.
+    pub source: Option<String>,
+    pub changelog: Option<String>,
+    /// What the user's config calls it, where that is not its name.
+    pub config_name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tool {
     #[serde(skip)]
@@ -52,8 +54,6 @@ pub struct Tool {
     /// Globs matching git clones, each followed by its commit.
     #[serde(deserialize_with = "one_or_many")]
     pub clones: Vec<String>,
-    /// A shell test that has to pass for the tool to be followed.
-    pub when: Option<String>,
     /// An address, or a command printing one, that leads to a package's GitHub
     /// repo, with `{name}` for the package.
     pub source: Option<String>,
@@ -71,21 +71,13 @@ pub struct Tool {
     /// Whether the update is safe to stop half way.
     #[serde(default = "yes")]
     pub can_cancel: bool,
+    /// A shell test that has to pass for the tool to be used.
+    pub when: Option<String>,
     /// Exceptions for single packages.
     pub package: BTreeMap<String, Package>,
     /// Whether this is the `check` from the settings, which runs after the rest.
     #[serde(skip)]
     pub is_check: bool,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Package {
-    /// These two in place of the tool's.
-    pub source: Option<String>,
-    pub changelog: Option<String>,
-    /// What the user's config calls it, where that is not its name.
-    pub config_name: Option<String>,
 }
 
 impl Tool {
@@ -109,11 +101,14 @@ impl Tool {
     }
 }
 
-impl Config {
-    pub fn tool(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|tool| tool.name == name)
-    }
+#[derive(Debug, Default)]
+pub struct Config {
+    /// In the order the file has them.
+    pub tools: Vec<Tool>,
+    pub settings: Settings,
+}
 
+impl Config {
     pub fn parse(text: &str) -> Result<Config> {
         let mut config: Config = toml::from_str(text)?;
         for (i, tool) in config.tools.iter().enumerate() {
@@ -142,6 +137,10 @@ impl Config {
             });
         }
         Ok(config)
+    }
+
+    pub fn tool(&self, name: &str) -> Option<&Tool> {
+        self.tools.iter().find(|tool| tool.name == name)
     }
 }
 
@@ -180,10 +179,6 @@ fn colour<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Color>, D
     text.parse().map(Some).map_err(unknown)
 }
 
-fn yes() -> bool {
-    true
-}
-
 fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged, expecting = "expected a string or a list of strings")]
@@ -196,6 +191,10 @@ fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>
         OneOrMany::One(text) => vec![text],
         OneOrMany::Many(texts) => texts,
     })
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[cfg(test)]

@@ -3,10 +3,6 @@
 use std::env;
 use std::path::PathBuf;
 
-pub fn home() -> PathBuf {
-    env::home_dir().unwrap_or_default()
-}
-
 pub fn config_file() -> PathBuf {
     base("XDG_CONFIG_HOME", ".config").join("config.toml")
 }
@@ -36,4 +32,8 @@ pub fn expand(path: &str) -> String {
         }
         _ => path.to_string(),
     }
+}
+
+fn home() -> PathBuf {
+    env::home_dir().unwrap_or_default()
 }

@@ -17,23 +17,6 @@ pub const SIDE_BY_SIDE: u16 = 84;
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
 
-/// Turned by the clock, so all of them turn together.
-pub fn spinner() -> &'static str {
-    const TURNS: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    TURNS[(now.as_millis() / 80 % 8) as usize]
-}
-
-/// Room for a list, and for what is selected in it.
-pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
-    let sides = if area.width < SIDE_BY_SIDE {
-        Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
-    } else {
-        Layout::horizontal([Constraint::Length(list_width), Constraint::Min(20)])
-    };
-    sides.areas(area)
-}
-
 /// A pane of text, and how far down it is scrolled.
 #[derive(Default)]
 pub struct TextPane {
@@ -48,18 +31,6 @@ pub struct TextPane {
 impl TextPane {
     pub fn reset(&mut self) {
         self.scroll = None;
-    }
-
-    pub fn hints(&self) -> Vec<Hint> {
-        let mut hints = if self.is_focused {
-            vec![("j/k", "scroll"), ("h", "back to the list")]
-        } else {
-            vec![("j/k", "select"), ("l", "into the text")]
-        };
-        if self.max > 0 {
-            hints.insert(0, ("^d/^u", "scroll"));
-        }
-        hints
     }
 
     /// Whether the key was one for scrolling.
@@ -89,6 +60,18 @@ impl TextPane {
         true
     }
 
+    pub fn hints(&self) -> Vec<Hint> {
+        let mut hints = if self.is_focused {
+            vec![("j/k", "scroll"), ("h", "back to the list")]
+        } else {
+            vec![("j/k", "select"), ("l", "into the text")]
+        };
+        if self.max > 0 {
+            hints.insert(0, ("^d/^u", "scroll"));
+        }
+        hints
+    }
+
     pub fn draw(
         &mut self,
         frame: &mut Frame,
@@ -111,6 +94,16 @@ impl TextPane {
         self.at = self.scroll.unwrap_or(start).min(self.max);
         frame.render_widget(Paragraph::new(lines).block(block).scroll((self.at, 0)), area);
     }
+}
+
+/// Room for a list, and for what is selected in it.
+pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
+    let sides = if area.width < SIDE_BY_SIDE {
+        Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
+    } else {
+        Layout::horizontal([Constraint::Length(list_width), Constraint::Min(20)])
+    };
+    sides.areas(area)
 }
 
 pub fn pane(title: &str) -> Block<'static> {
@@ -143,6 +136,13 @@ pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<
     let room = width.saturating_sub(1 + name.chars().count());
     let detail = format!("{detail:>room$.0$}", room.saturating_sub(1));
     Line::from(vec![icon, name.into(), detail.dim()])
+}
+
+/// Turned by the clock, so all of them turn together.
+pub fn spinner() -> &'static str {
+    const TURNS: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    TURNS[(now.as_millis() / 80 % 8) as usize]
 }
 
 #[cfg(test)]

@@ -12,9 +12,10 @@ use ratatui::widgets::ListState;
 
 use super::markdown;
 use super::widgets::{Hint, TextPane, list, row, spinner, split};
-use crate::history::{Change, short};
+use crate::history::Change;
 use crate::news::{Item, News};
 use crate::text;
+use crate::versions::short;
 
 const LIST_WIDTH: u16 = 44;
 /// How long a selection rests before its notes are fetched, so moving down the
@@ -85,6 +86,43 @@ impl ChangesView {
         Ok(())
     }
 
+    fn select_by(&mut self, by: isize, news: &News) {
+        self.moved = Some(Instant::now());
+        let (shown, selected) = (self.shown(news), self.selected(news));
+        let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
+        self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
+    }
+
+    fn open_in_browser(&self, news: &News) -> Result<(), String> {
+        let selected = self.selected(news).map(|i| &news.items[i]);
+        let Some(Ok(notes)) = selected.and_then(|item| item.notes.get()) else {
+            return Err("there are no release notes to open".into());
+        };
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        Command::new(opener)
+            .arg(&notes.url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
+            .map_err(|error| format!("could not run {opener}: {error}"))
+    }
+
+    fn explain(&mut self, news: &mut News) -> Result<(), String> {
+        if news.config.settings.explain.is_none() {
+            return Err("set `explain` in the config to ask what affects yours".into());
+        }
+        let has_notes = |i: &usize| !matches!(news.items[*i].notes.get(), Some(Err(_)));
+        let selected = self.selected(news).filter(has_notes);
+        let i = selected.ok_or("there are no release notes to explain")?;
+        if !news.items[i].explanation.is_waiting() {
+            news.explain(i);
+        }
+        self.notes.reset();
+        Ok(())
+    }
+
     /// Returns whether there is more to type.
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
         self.moved = Some(Instant::now());
@@ -103,43 +141,6 @@ impl ChangesView {
             _ => {}
         }
         true
-    }
-
-    fn select_by(&mut self, by: isize, news: &News) {
-        self.moved = Some(Instant::now());
-        let (shown, selected) = (self.shown(news), self.selected(news));
-        let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
-        self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
-    }
-
-    fn explain(&mut self, news: &mut News) -> Result<(), String> {
-        if news.config.settings.explain.is_none() {
-            return Err("set `explain` in the config to ask what affects yours".into());
-        }
-        let has_notes = |i: &usize| !matches!(news.items[*i].notes.get(), Some(Err(_)));
-        let selected = self.selected(news).filter(has_notes);
-        let i = selected.ok_or("there are no release notes to explain")?;
-        if !news.items[i].explanation.is_waiting() {
-            news.explain(i);
-        }
-        self.notes.reset();
-        Ok(())
-    }
-
-    fn open_in_browser(&self, news: &News) -> Result<(), String> {
-        let selected = self.selected(news).map(|i| &news.items[i]);
-        let Some(Ok(notes)) = selected.and_then(|item| item.notes.get()) else {
-            return Err("there are no release notes to open".into());
-        };
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        Command::new(opener)
-            .arg(&notes.url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(drop)
-            .map_err(|error| format!("could not run {opener}: {error}"))
     }
 
     /// The keys worth offering now, the most useful first.

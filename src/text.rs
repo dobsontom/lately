@@ -1,4 +1,5 @@
-//! Reading what commands print, and putting dates and times into words.
+//! Reading what commands print, breaking lines to fit, and putting times into
+//! words.
 
 use std::time::Duration;
 

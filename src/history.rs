@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Tool;
-use crate::versions::{self, Versions};
+use crate::versions::{self, Versions, short};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Change {
@@ -44,10 +44,6 @@ impl Change {
             None => self.versions(),
         }
     }
-}
-
-pub fn short(version: &str) -> &str {
-    if version.len() >= 40 && versions::is_commit(version) { &version[..7] } else { version }
 }
 
 /// The files kept between runs.
@@ -109,6 +105,15 @@ impl Store {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
+    /// Every change, oldest first.
+    pub fn history(&self) -> Vec<Change> {
+        fs::read_to_string(self.dir.join("history.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
     /// The time of the newest change already read.
     pub fn seen(&self) -> Option<Timestamp> {
         fs::read_to_string(self.dir.join("seen")).ok()?.trim().parse().ok()
@@ -129,15 +134,6 @@ impl Store {
         let path = self.dir.join("checked");
         fs::write(&path, format!("{}\n", Timestamp::now()))
             .with_context(|| format!("could not write {}", path.display()))
-    }
-
-    /// Every change, oldest first.
-    pub fn history(&self) -> Vec<Change> {
-        fs::read_to_string(self.dir.join("history.jsonl"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
     }
 }
 
@@ -167,12 +163,6 @@ mod tests {
 
     fn versions(pairs: &[(&str, &str)]) -> Versions {
         pairs.iter().map(|&(name, version)| (name.into(), version.into())).collect()
-    }
-
-    #[test]
-    fn a_commit_is_cut_short_and_a_date_is_not() {
-        assert_eq!(short("f6a3e8d2c1b09f87e6d5c4b3a29180f7e6d5c4b3"), "f6a3e8d");
-        assert_eq!(short("20261106"), "20261106");
     }
 
     #[test]
