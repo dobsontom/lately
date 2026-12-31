@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use anstream::println;
+use anstream::{eprintln, println};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
@@ -94,7 +94,8 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         for i in left.extract_if(.., |&mut i| runner.jobs[i].state.is_over()) {
             let job = &runner.jobs[i];
             let time = text::duration(job.elapsed);
-            println!("{} {} {time}", report::icon(job.state).content, job.tool.name);
+            let icon = report::icon(job.state).content;
+            report::say(format_args!("{icon} {} {time}", job.tool.name));
         }
         thread::sleep(TICK);
     }
@@ -103,7 +104,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         news.tick();
         thread::sleep(TICK);
     }
-    println!();
+    report::say("");
     report::print(&runner, &news, FAILURE_LINES);
     runner.passed()
 }

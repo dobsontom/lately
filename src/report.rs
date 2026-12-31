@@ -1,6 +1,9 @@
 //! What an update did, as lines for the interface, the terminal, or a pipe.
 
-use anstream::println;
+use std::fmt::Display;
+use std::io::Write;
+
+use anstream::eprintln;
 use ratatui::backend::IntoCrossterm;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -176,9 +179,15 @@ pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
     lines.push(last);
     for line in lines {
         let styled = line.iter().map(|span| span.style.into_crossterm().apply(&span.content));
-        println!("{}", styled.map(|span| span.to_string()).collect::<String>());
+        say(styled.map(|span| span.to_string()).collect::<String>());
     }
     print_warnings(news);
+}
+
+/// Prints a line, or goes on without it. An update has to end its steps and
+/// record what they did even where nothing more can be written.
+pub fn say(line: impl Display) {
+    let _ = writeln!(anstream::stdout(), "{line}");
 }
 
 pub fn print_warnings(news: &News) {
