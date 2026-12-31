@@ -264,7 +264,7 @@ impl Runner {
         job.child = None;
         let state = match exit {
             Ok(status) if status.success() => State::Passed,
-            _ if job.cancelled.is_some() => State::Cancelled,
+            _ if job.signals_sent > 0 => State::Cancelled,
             _ => State::Failed,
         };
         // Even one that failed can have changed something first.
