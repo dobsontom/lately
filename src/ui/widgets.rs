@@ -3,9 +3,11 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
-use ratatui::style::{Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, HighlightSpacing, List, ListItem, Padding, Paragraph, Wrap,
+};
 
 /// The width below which two panes go one above the other.
 pub const SIDE_BY_SIDE: u16 = 84;
@@ -79,23 +81,27 @@ pub fn pane(title: &str) -> Block<'static> {
         .padding(Padding::horizontal(1))
 }
 
+/// Rows to select from. The selected one's bar reaches both borders, so the
+/// space inside them is part of each row and not the pane's padding.
+pub fn list(title: &str, rows: Vec<ListItem<'static>>, highlight: Option<Color>) -> List<'static> {
+    let selected = match highlight {
+        Some(colour) => Style::new().bg(colour),
+        // Without the row's own colours, which reversing makes into blocks.
+        None => Style::new().fg(Color::Reset).reversed(),
+    };
+    List::new(rows)
+        .block(pane(title).padding(Padding::ZERO))
+        .highlight_symbol(" ")
+        .highlight_spacing(HighlightSpacing::Always)
+        .highlight_style(selected.not_dim())
+}
+
 /// An icon and a name on the left, and a detail on the right, which is the first
-/// to be cut. A selected row's bar leaves out the icon, whose colour it would
-/// turn into a block or lose.
-pub fn row(
-    icon: Span<'static>,
-    name: &str,
-    detail: &str,
-    width: usize,
-    is_selected: bool,
-) -> Line<'static> {
+/// to be cut.
+pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<'static> {
     let name: String = name.chars().take(width.saturating_sub(2)).collect();
     let taken = name.chars().count() + 2;
     let detail: String = detail.chars().take(width.saturating_sub(taken + 1)).collect();
     let gap = " ".repeat(width.saturating_sub(taken + detail.chars().count()));
-    let name = format!(" {name}{gap}");
-    if is_selected {
-        return Line::from(vec![icon, name.reversed(), detail.reversed()]);
-    }
-    Line::from(vec![icon, name.into(), detail.dim()])
+    Line::from(vec![icon, format!(" {name}{gap}").into(), detail.dim()])
 }

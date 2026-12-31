@@ -6,8 +6,9 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use ratatui::style::Color;
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, Visitor};
+use serde::de::{Deserializer, Error, MapAccess, Visitor};
 
 #[derive(Debug, Default)]
 pub struct Config {
@@ -25,6 +26,10 @@ pub struct Settings {
     /// The most columns and rows the interface takes up.
     pub width: u16,
     pub height: u16,
+    /// The background of the selected row. None swaps the text and background,
+    /// which can be read in any theme.
+    #[serde(deserialize_with = "colour")]
+    pub highlight: Option<Color>,
     /// A command that fails where something installed no longer works, run after
     /// every update.
     pub check: Option<String>,
@@ -43,6 +48,7 @@ impl Default for Settings {
         Settings {
             width: 160,
             height: 50,
+            highlight: None,
             check: None,
             hide: Vec::new(),
             explain: None,
@@ -189,6 +195,12 @@ impl<'de> Deserialize<'de> for Config {
 
         deserializer.deserialize_map(Tables)
     }
+}
+
+fn colour<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Color>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let unknown = |_| D::Error::custom(format!("`{text}` is not a colour such as `#223249`"));
+    text.parse().map(Some).map_err(unknown)
 }
 
 fn yes() -> bool {

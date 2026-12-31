@@ -108,13 +108,14 @@ package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
 
 The `[settings]` table is for everything that isn't about one tool:
 
-| Option            | Set it to                                                                     |
-| ----------------- | ----------------------------------------------------------------------------- |
-| `width`, `height` | the most columns and rows to take up (160 and 50 by default)                  |
-| `check`           | a command to run after every update, which fails if something no longer works |
-| `hide`            | text, or a list of it, that marks a warning as one not to show again          |
-| `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`  |
-| `config`          | the folders, each in a Git repo, with the config `explain` is about           |
+| Option            | Set it to                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `width`, `height` | the most columns and rows to take up (160 and 50 by default)                                |
+| `highlight`       | the selected row's background, such as `#223249` (by default, its text and background swap) |
+| `check`           | a command to run after every update, which fails if something no longer works               |
+| `hide`            | text, or a list of it, that marks a warning as one not to show again                        |
+| `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`                |
+| `config`          | the folders, each in a Git repo, with the config `explain` is about                         |
 
 With `explain` set, `e` asks what in the open release notes affects you. It sends the notes, and the
 files under `config` that mention the tool, to that command. Files Git doesn't track are never sent,
