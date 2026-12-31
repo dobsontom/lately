@@ -233,9 +233,9 @@ impl ChangesView {
             "" => "changes".to_string(),
             filter => format!("changes matching {filter}"),
         };
+        let changes = list(&title, rows, news.config.settings.highlight, !self.notes.is_focused);
         // The padding keeps a section's heading in view with its first change.
-        let changes = list(&title, rows, news.config.settings.highlight).scroll_padding(1);
-        frame.render_stateful_widget(changes, area, &mut self.list);
+        frame.render_stateful_widget(changes.scroll_padding(1), area, &mut self.list);
     }
 }
 

@@ -188,7 +188,7 @@ impl RunView {
             rows.push(row(icon, &job.tool.name, detail.trim(), width));
         }
         self.list.select(Some(self.selected));
-        let steps = list("steps", rows, news.config.settings.highlight);
+        let steps = list("steps", rows, news.config.settings.highlight, !self.text.is_focused);
         frame.render_stateful_widget(steps, area, &mut self.list);
     }
 

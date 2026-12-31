@@ -25,7 +25,8 @@ pub struct TextPane {
     at: u16,
     max: u16,
     height: u16,
-    is_focused: bool,
+    /// Whether the keys are for this, and not for the list beside it.
+    pub is_focused: bool,
 }
 
 impl TextPane {
@@ -80,10 +81,7 @@ impl TextPane {
         lines: Vec<Line<'static>>,
         from_end: bool,
     ) {
-        let mut block = pane(title);
-        if self.is_focused {
-            block = block.border_style(Style::new().cyan());
-        }
+        let block = focusable(title, self.is_focused);
         let inner = block.inner(area);
         let fit = |line| wrap(line, 0, inner.width.into());
         let lines: Vec<Line> = lines.into_iter().flat_map(fit).collect();
@@ -114,16 +112,26 @@ pub fn pane(title: &str) -> Block<'static> {
         .padding(Padding::horizontal(1))
 }
 
+fn focusable(title: &str, is_focused: bool) -> Block<'static> {
+    let block = pane(title);
+    if is_focused { block.border_style(Style::new().cyan()) } else { block }
+}
+
 /// Rows to select from. The selected one's bar reaches both borders, so the
 /// space inside them is part of each row and not the pane's padding.
-pub fn list(title: &str, rows: Vec<Line<'static>>, highlight: Option<Color>) -> List<'static> {
+pub fn list(
+    title: &str,
+    rows: Vec<Line<'static>>,
+    highlight: Option<Color>,
+    is_focused: bool,
+) -> List<'static> {
     let selected = match highlight {
         Some(colour) => Style::new().bg(colour),
         // Without the row's own colours, which reversing makes into blocks.
         None => Style::new().fg(Color::Reset).reversed(),
     };
     List::new(rows)
-        .block(pane(title).padding(Padding::ZERO))
+        .block(focusable(title, is_focused).padding(Padding::ZERO))
         .highlight_symbol(" ")
         .highlight_spacing(HighlightSpacing::Always)
         .highlight_style(selected.not_dim())
