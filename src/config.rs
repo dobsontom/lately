@@ -19,23 +19,39 @@ pub struct Config {
 /// The one table that is not a tool.
 const SETTINGS: &str = "settings";
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// The most columns and rows the interface takes up.
+    pub width: u16,
+    pub height: u16,
+    /// Whether an update stays on one line until a key is pressed.
+    pub compact: bool,
     /// A command that fails where something installed no longer works, run after
     /// every update.
     pub check: Option<String>,
-    /// Whether an update stays on one line until a key is pressed.
-    #[serde(default)]
-    pub compact: bool,
     /// Warnings with any of these in them are left in the log.
-    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(deserialize_with = "one_or_many")]
     pub hide: Vec<String>,
     /// A command that answers a prompt, such as a language model's own.
     pub explain: Option<String>,
     /// Folders of the user's config, in git repos, for `explain` to read.
-    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(deserialize_with = "one_or_many")]
     pub config: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            width: 160,
+            height: 50,
+            compact: false,
+            check: None,
+            hide: Vec::new(),
+            explain: None,
+            config: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

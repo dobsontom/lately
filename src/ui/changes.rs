@@ -114,7 +114,7 @@ impl ChangesView {
     }
 
     fn explain(&mut self, news: &mut News) -> Result<(), String> {
-        if !news.can_explain() {
+        if news.settings().explain.is_none() {
             return Err("set `explain` in the config to ask what affects yours".into());
         }
         let selected = self.selected(&self.shown(news));
@@ -153,7 +153,7 @@ impl ChangesView {
         }
         let selected = self.selected(&self.shown(news));
         if let Some(i) = selected.filter(|&i| matches!(news.notes(i), Some(Loading::Ready(_)))) {
-            if news.can_explain() && news.explanation(i).is_none() {
+            if news.settings().explain.is_some() && news.explanation(i).is_none() {
                 hints.push(("e", "ask what affects my config"));
             }
             hints.push(("o", "open in browser"));

@@ -25,8 +25,6 @@ use live::LiveLine;
 use run::{Pressed, RunView};
 use widgets::{Hint, pane};
 
-const MAX_WIDTH: u16 = 130;
-const MAX_HEIGHT: u16 = 32;
 const TICK: Duration = Duration::from_millis(80);
 const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 /// How much of a failed step's log is left in the terminal.
@@ -112,10 +110,10 @@ impl App {
 
     /// Follows an update to its end, on one line if compact. Returns whether
     /// everything passed.
-    pub fn update(news: News, runner: Runner, is_compact: bool) -> Result<bool> {
+    pub fn update(news: News, runner: Runner) -> Result<bool> {
         let mut app = App::new(news, String::new(), View::Run);
         app.run = Some(RunView::new(runner));
-        if !is_compact || app.follow()? {
+        if !app.news.settings().compact || app.follow()? {
             app.open()?;
         }
         let Some(RunView { runner, .. }) = &app.run else {
@@ -281,7 +279,8 @@ impl App {
     // === Drawing ===
 
     fn draw(&mut self, frame: &mut Frame) {
-        let area = Rect::new(0, 0, MAX_WIDTH, self.height()).intersection(frame.area());
+        let width = self.news.settings().width;
+        let area = Rect::new(0, 0, width, self.height()).intersection(frame.area());
         let [header, body, footer] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
                 .areas(area);
@@ -300,12 +299,13 @@ impl App {
     }
 
     fn height(&self) -> u16 {
+        let most = self.news.settings().height;
         let lines = match (&self.run, self.view) {
             _ if self.help => RUN_HELP.len() + HELP.len(),
             (Some(run), View::Run) => run.height(&self.news),
-            _ => return MAX_HEIGHT,
+            _ => return most,
         };
-        u16::try_from(lines + 4).unwrap_or(u16::MAX).min(MAX_HEIGHT)
+        u16::try_from(lines + 4).unwrap_or(u16::MAX).min(most)
     }
 
     fn header(&self, spinner: &'static str) -> Line<'static> {

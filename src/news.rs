@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 
-use crate::config::Config;
+use crate::config::{Config, Settings};
 use crate::explain::explain;
 use crate::history::{Change, State};
 use crate::notes::{self, Notes};
@@ -175,8 +175,8 @@ impl News {
         });
     }
 
-    pub fn can_explain(&self) -> bool {
-        self.config.settings.explain.is_some()
+    pub fn settings(&self) -> &Settings {
+        &self.config.settings
     }
 
     /// None until it is asked for.
