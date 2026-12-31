@@ -1,6 +1,7 @@
 //! config.toml: a table for each tool to follow. Nothing else in the program
 //! knows any tool by name.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
@@ -26,6 +27,33 @@ pub struct Tool {
     pub clones: Vec<String>,
     /// A shell test that has to pass for the tool to be followed.
     pub when: Option<String>,
+    /// An address, or a command printing one, that leads to a package's GitHub
+    /// repo, with `{name}` for the package.
+    pub source: Option<String>,
+    /// Exceptions for single packages.
+    #[serde(default)]
+    pub package: BTreeMap<String, Package>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    /// In place of the tool's.
+    pub source: Option<String>,
+    /// The file in its repo to read for release notes, with `{version}` for the
+    /// new version.
+    pub changelog: Option<String>,
+}
+
+impl Tool {
+    pub fn source(&self, package: &str) -> Option<&str> {
+        let own = self.package.get(package).and_then(|package| package.source.as_deref());
+        own.or(self.source.as_deref())
+    }
+
+    pub fn changelog(&self, package: &str) -> Option<&str> {
+        self.package.get(package)?.changelog.as_deref()
+    }
 }
 
 impl Config {

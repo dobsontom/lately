@@ -31,6 +31,16 @@ pub fn capture(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Puts a package's name in a command or an address. The name comes from what a
+/// command printed, so one that could mean something to a shell is refused.
+pub fn fill(template: &str, name: &str) -> Result<String> {
+    let is_plain = |c: char| c.is_alphanumeric() || "@/._+:~-".contains(c);
+    if template.contains("{name}") && !name.chars().all(is_plain) {
+        bail!("`{name}` is not a package name");
+    }
+    Ok(template.replace("{name}", name))
+}
+
 /// Whether the program a command line starts with is installed. A line that
 /// starts with anything but a plain name is given the benefit of the doubt.
 pub fn is_installed(command: &str) -> bool {
