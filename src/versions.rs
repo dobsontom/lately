@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::config::Tool;
+use crate::history::Change;
 use crate::{paths, shell};
 
 /// Each package's version, by name.
@@ -34,11 +35,6 @@ pub fn read(tool: &Tool) -> Result<Versions> {
     let mut versions = Versions::new();
     if let Some(command) = &tool.versions {
         versions = parse(&tool.name, &shell::capture(&mut shell::shell(command))?);
-        // A pipe hides the failure of all but its last command, and taking that
-        // for an empty list would record every package as removed.
-        if versions.is_empty() {
-            bail!("no versions in what `{command}` printed");
-        }
     }
     for clone in clones(tool)? {
         let name = clone.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -53,6 +49,23 @@ pub fn git(dir: &Path) -> Command {
     let mut git = Command::new("git");
     git.arg("-C").arg(dir).env("GIT_TERMINAL_PROMPT", "0");
     git
+}
+
+/// How many commits a clone moved forward by.
+pub fn count_commits(tool: &Tool, change: &Change) -> Option<usize> {
+    let (old, new) = (change.old.as_deref()?, change.new.as_deref()?);
+    if !is_commit(old) || !is_commit(new) {
+        return None;
+    }
+    let range = format!("{old}..{new}");
+    let count =
+        shell::capture(git(&clone(tool, &change.name)?).args(["rev-list", "--count", &range]));
+    count.ok()?.trim().parse().ok().filter(|&count| count > 0)
+}
+
+/// The clone a package runs from, if it does.
+pub fn clone(tool: &Tool, name: &str) -> Option<PathBuf> {
+    clones(tool).ok()?.into_iter().find(|dir| dir.file_name().is_some_and(|dir| dir == name))
 }
 
 fn clones(tool: &Tool) -> Result<Vec<PathBuf>> {
@@ -139,17 +152,5 @@ mod tests {
         assert_eq!(parsed("2.1.358 (Claude Code)\n"), pairs(&[("tool", "2.1.358")]));
         assert_eq!(parsed("v26.15.1\n"), pairs(&[("tool", "v26.15.1")]));
         assert_eq!(parsed("tmux 3.8b\n"), pairs(&[("tmux", "3.8b")]));
-    }
-
-    #[test]
-    fn a_listing_with_nothing_in_it_is_an_error_rather_than_an_empty_list() {
-        let config = crate::config::Config::parse(
-            "[gone]\nversions = 'false | cat'\n[none]\nversions = 'echo No tools installed'\n\
-             [some]\nversions = 'echo jq 1.8.2'",
-        )
-        .unwrap();
-        let read: Vec<_> = read_all(&config.tools).into_iter().map(|(_, read)| read).collect();
-        assert!(read[0].is_err() && read[1].is_err());
-        assert_eq!(read[2].as_ref().unwrap().len(), 1);
     }
 }

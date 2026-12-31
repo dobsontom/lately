@@ -14,7 +14,9 @@ exclude = ["/.github", "/prek.toml", "/.editorconfig", "/.oxfmtrc.jsonc"]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 glob = "0.3.4"
+jiff = { version = "1.1.1", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 
 [lints.rust]
@@ -26,3 +28,6 @@ pedantic = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

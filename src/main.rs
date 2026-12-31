@@ -1,6 +1,7 @@
 //! See what changed in the tools you've installed, and whether it matters to you.
 
 mod config;
+mod history;
 mod paths;
 mod shell;
 mod versions;
@@ -12,6 +13,7 @@ use anyhow::Result;
 use clap::Parser;
 
 use config::Config;
+use history::State;
 
 /// See what changed in the tools you've installed, and whether it matters to you.
 #[derive(Parser)]
@@ -34,11 +36,17 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     let config = Config::load(&cli.config.unwrap_or_else(paths::config_file))?;
+    let state = State::open(paths::state_dir())?;
     for (tool, read) in versions::read_all(&config.tools) {
-        match read {
-            Ok(versions) => println!("{}: {} installed", tool.name, versions.len()),
-            Err(error) => eprintln!("warning: {}: {error:#}", tool.name),
+        let recorded = read.and_then(|now| {
+            state.record(&tool.name, &now, |change| versions::count_commits(tool, change))
+        });
+        if let Err(error) = recorded {
+            eprintln!("warning: {}: {error:#}", tool.name);
         }
+    }
+    for change in state.history().iter().rev() {
+        println!("{:<14}{:<24}{}", change.tool, change.name, change.summary());
     }
     Ok(())
 }

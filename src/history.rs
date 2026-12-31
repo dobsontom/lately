@@ -1,0 +1,204 @@
+//! What was installed at the last look, and every change seen since the first.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::versions::{Versions, is_commit};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub time: Timestamp,
+    pub tool: String,
+    pub name: String,
+    /// None for something newly installed.
+    pub old: Option<String>,
+    /// None for something removed.
+    pub new: Option<String>,
+    /// How many commits a git clone moved by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commits: Option<usize>,
+}
+
+impl Change {
+    pub fn versions(&self) -> String {
+        match (&self.old, &self.new) {
+            (Some(old), Some(new)) => format!("{} → {}", short(old), short(new)),
+            (None, Some(new)) => format!("{} installed", short(new)),
+            (Some(old), None) => format!("{} removed", short(old)),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// What the change amounts to, since commit hashes alone say nothing.
+    pub fn summary(&self) -> String {
+        match self.commits {
+            Some(1) => "1 commit".into(),
+            Some(count) => format!("{count} commits"),
+            None => self.versions(),
+        }
+    }
+}
+
+fn short(version: &str) -> &str {
+    if is_commit(version) { &version[..7] } else { version }
+}
+
+/// The files kept between runs.
+pub struct State {
+    dir: PathBuf,
+}
+
+impl State {
+    pub fn open(dir: PathBuf) -> Result<State> {
+        fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
+        Ok(State { dir })
+    }
+
+    /// Compares a tool's versions with the last ones seen, and saves both them
+    /// and the differences. A tool seen for the first time has none.
+    pub fn record(
+        &self,
+        tool: &str,
+        now: &Versions,
+        count_commits: impl Fn(&Change) -> Option<usize>,
+    ) -> Result<Vec<Change>> {
+        let lock = File::create(self.dir.join("lock"))?;
+        lock.lock()?;
+        let mut installed = self.installed()?;
+        let Some(before) = installed.insert(tool.to_string(), now.clone()) else {
+            self.save_installed(&installed)?;
+            return Ok(Vec::new());
+        };
+        // A pipe hides the failure of all but its last command, so a listing that
+        // empties at once is taken for a broken one, not for everything going.
+        if now.is_empty() && !before.is_empty() {
+            bail!("nothing is listed, where {} were before", before.len());
+        }
+        let mut changes = differences(tool, &before, now);
+        if changes.is_empty() {
+            return Ok(changes);
+        }
+        for change in &mut changes {
+            change.commits = count_commits(change);
+        }
+        self.append(&changes)?;
+        self.save_installed(&installed)?;
+        Ok(changes)
+    }
+
+    fn installed(&self) -> Result<BTreeMap<String, Versions>> {
+        let path = self.dir.join("installed.json");
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .with_context(|| format!("could not understand {}", path.display())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(error) => Err(error).with_context(|| format!("could not read {}", path.display())),
+        }
+    }
+
+    fn save_installed(&self, installed: &BTreeMap<String, Versions>) -> Result<()> {
+        // Renamed into place, so an interrupted write never loses the last one.
+        let path = self.dir.join("installed.json");
+        let unfinished = path.with_extension("json.new");
+        fs::write(&unfinished, serde_json::to_string_pretty(installed)?)
+            .and_then(|()| fs::rename(&unfinished, &path))
+            .with_context(|| format!("could not write {}", path.display()))
+    }
+
+    fn append(&self, changes: &[Change]) -> Result<()> {
+        let mut lines = String::new();
+        for change in changes {
+            lines += &serde_json::to_string(change)?;
+            lines.push('\n');
+        }
+        let path = self.dir.join("history.jsonl");
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(lines.as_bytes()))
+            .with_context(|| format!("could not write {}", path.display()))
+    }
+
+    /// Every change, oldest first.
+    pub fn history(&self) -> Vec<Change> {
+        fs::read_to_string(self.dir.join("history.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+}
+
+fn differences(tool: &str, before: &Versions, now: &Versions) -> Vec<Change> {
+    let time = Timestamp::now();
+    let names: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+    names
+        .into_iter()
+        .filter(|&name| before.get(name) != now.get(name))
+        .map(|name| Change {
+            time,
+            tool: tool.to_string(),
+            name: name.clone(),
+            old: before.get(name).cloned(),
+            new: now.get(name).cloned(),
+            commits: None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn versions(pairs: &[(&str, &str)]) -> Versions {
+        pairs.iter().map(|&(name, version)| (name.into(), version.into())).collect()
+    }
+
+    #[test]
+    fn changes_are_what_differs_from_the_last_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into()).unwrap();
+        let look = |pairs| state.record("brew", &versions(pairs), |_| None).unwrap();
+
+        assert_eq!(look(&[("jq", "1.8.1"), ("fd", "10.3.0"), ("bat", "0.26.0")]), []);
+        let changes = look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]);
+        let read: Vec<_> = changes.iter().map(|c| (c.name.as_str(), c.versions())).collect();
+        assert_eq!(
+            read,
+            [
+                ("bat", "0.26.0 removed".to_string()),
+                ("eza", "0.23.4 installed".to_string()),
+                ("jq", "1.8.1 → 1.8.2".to_string()),
+            ]
+        );
+        assert_eq!(look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]), []);
+        assert_eq!(state.history(), changes);
+    }
+
+    #[test]
+    fn a_tool_added_later_starts_with_no_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into()).unwrap();
+        state.record("brew", &versions(&[("jq", "1.8.1")]), |_| None).unwrap();
+        assert_eq!(state.record("uv", &versions(&[]), |_| None).unwrap(), []);
+        let installed = state.record("uv", &versions(&[("ruff", "0.15.0")]), |_| None).unwrap();
+        assert_eq!(installed.len(), 1);
+    }
+
+    #[test]
+    fn a_listing_that_empties_at_once_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into()).unwrap();
+        let (one, two) = (versions(&[("jq", "1.8.1")]), versions(&[("jq", "1.8.2")]));
+        state.record("brew", &one, |_| None).unwrap();
+        assert!(state.record("brew", &versions(&[]), |_| None).is_err());
+        assert_eq!(state.record("brew", &two, |_| None).unwrap()[0].versions(), "1.8.1 → 1.8.2");
+    }
+}
