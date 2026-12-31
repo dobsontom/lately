@@ -76,8 +76,15 @@ impl Store {
             return Ok(());
         }
         let changes = before.map(|before| differences(tool, &before, now)).unwrap_or_default();
+        // Written before the changes are, since a full disk that took them but not
+        // this would have every later look record them again.
+        let path = self.dir.join("installed.json");
+        let unfinished = path.with_extension("json.new");
+        fs::write(&unfinished, serde_json::to_string_pretty(&installed)?)
+            .with_context(|| format!("could not write {}", unfinished.display()))?;
         self.append(&changes)?;
-        self.save_installed(&installed)
+        fs::rename(&unfinished, &path)
+            .with_context(|| format!("could not write {}", path.display()))
     }
 
     pub fn installed(&self) -> Result<BTreeMap<String, Versions>> {
@@ -88,15 +95,6 @@ impl Store {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
             Err(error) => Err(error).with_context(|| format!("could not read {}", path.display())),
         }
-    }
-
-    fn save_installed(&self, installed: &BTreeMap<String, Versions>) -> Result<()> {
-        // Renamed into place, so an interrupted write never loses the last one.
-        let path = self.dir.join("installed.json");
-        let unfinished = path.with_extension("json.new");
-        fs::write(&unfinished, serde_json::to_string_pretty(installed)?)
-            .and_then(|()| fs::rename(&unfinished, &path))
-            .with_context(|| format!("could not write {}", path.display()))
     }
 
     fn append(&self, changes: &[Change]) -> Result<()> {
@@ -198,6 +196,22 @@ mod tests {
             ]
         );
         assert_eq!(look(&[("jq", "1.8.2"), ("fd", "10.3.0"), ("eza", "0.23.4")]), changes);
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_recorded_once_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.record(&tool("brew"), &versions(&[("jq", "1.8.1")])).unwrap();
+        let in_the_way = dir.path().join("installed.json.new");
+        fs::create_dir(&in_the_way).unwrap();
+        for _ in 0..2 {
+            store.record(&tool("brew"), &versions(&[("jq", "1.8.2")])).unwrap_err();
+        }
+        fs::remove_dir(&in_the_way).unwrap();
+        store.record(&tool("brew"), &versions(&[("jq", "1.8.2")])).unwrap();
+        let read: Vec<_> = store.history().iter().map(Change::versions).collect();
+        assert_eq!(read, ["1.8.1 → 1.8.2"]);
     }
 
     #[test]
