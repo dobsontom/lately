@@ -86,8 +86,8 @@ pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
 }
 
 /// Whether a finished run left nothing to read.
-pub fn all_quiet(runner: &Runner, news: &News) -> bool {
-    let is_quiet = |job: &Job| job.changes(news).next().is_none() && job.notices.is_empty();
+pub fn all_quiet(runner: &Runner) -> bool {
+    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
     runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
 }
 
@@ -99,7 +99,7 @@ pub fn run_lines(
     width: Option<usize>,
 ) -> Vec<Line<'static>> {
     let jobs = &runner.jobs;
-    let changes = jobs.iter().flat_map(|job| job.changes(news)).map(|i| &news.items[i]);
+    let changes = jobs.iter().flat_map(|job| &job.changes).map(|&i| &news.items[i]);
     let mut changes: Vec<_> = changes.map(|item| (item.is_breaking(), &item.change)).collect();
     changes.sort_by_key(|(is_breaking, _)| !is_breaking);
     let names = jobs.iter().map(|job| &job.tool.name);
@@ -139,8 +139,8 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
     let count = |state| runner.jobs.iter().filter(|job| job.state == state).count();
     let (failed, cancelled) = (count(State::Failed), count(State::Cancelled));
     let running = count(State::Running);
-    let changes = || runner.jobs.iter().flat_map(|job| job.changes(news));
-    let is_all_updates = changes().all(|i| news.items[i].can_break());
+    let changes = || runner.jobs.iter().flat_map(|job| &job.changes);
+    let is_all_updates = changes().all(|&i| news.items[i].can_break());
     let counts = [
         (failed, "failed"),
         (cancelled, "cancelled"),
@@ -154,7 +154,7 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
         () if failed > 0 => format!("✗ {counts}").red(),
         () if cancelled + running > 0 => format!("⊘ {counts}").yellow(),
         () if !counts.is_empty() => format!("✓ {counts}").green(),
-        () if all_quiet(runner, news) => "✓ everything up to date".green(),
+        () if all_quiet(runner) => "✓ everything up to date".green(),
         () => "✓ done".green(),
     };
     let time = format!(" · {}", duration(runner.elapsed));
@@ -169,7 +169,7 @@ pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
     }
     let next = if runner.jobs.iter().any(|job| job.state == State::Failed) {
         " · run it again to retry"
-    } else if runner.jobs.iter().any(|job| job.changes(news).next().is_some()) {
+    } else if runner.jobs.iter().any(|job| !job.changes.is_empty()) {
         concat!(" · ", env!("CARGO_PKG_NAME"), " for details")
     } else {
         ""

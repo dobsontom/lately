@@ -99,8 +99,8 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         thread::sleep(TICK);
     }
     let done = Instant::now();
-    let own: Vec<usize> = runner.jobs.iter().flat_map(|job| job.changes(&news)).collect();
-    while news.checking().any(|i| own.contains(&i)) && done.elapsed() < NOTES_WAIT {
+    let own: Vec<_> = runner.jobs.iter().flat_map(|job| &job.changes).collect();
+    while news.checking().any(|i| own.contains(&&i)) && done.elapsed() < NOTES_WAIT {
         news.tick();
         thread::sleep(TICK);
     }

@@ -5,8 +5,8 @@ use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{mem, thread};
 
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
@@ -34,6 +34,8 @@ impl State {
 
 pub struct Job {
     pub tool: &'static Tool,
+    /// Its tool, and those after it with no update of their own.
+    looks_at: Vec<&'static Tool>,
     pub command: &'static str,
     pub state: State,
     pub log: Log,
@@ -43,6 +45,8 @@ pub struct Job {
     pub suspects: Vec<Change>,
     /// How many changes there were before it first started.
     since: Option<usize>,
+    /// The places in the news of what it changed, over every time it ran.
+    pub changes: Vec<usize>,
     started: Instant,
     pub elapsed: Duration,
     child: Option<Child>,
@@ -60,6 +64,8 @@ impl Job {
             notices: Vec::new(),
             suspects: Vec::new(),
             since: None,
+            changes: Vec::new(),
+            looks_at: vec![tool],
             started: Instant::now(),
             elapsed: Duration::ZERO,
             child: None,
@@ -75,10 +81,8 @@ impl Job {
         self.state == State::Waiting || self.state == State::Running && self.tool.can_cancel
     }
 
-    /// The places in the news of what it changed, over every time it ran.
-    pub fn changes(&self, news: &News) -> impl Iterator<Item = usize> + Clone {
-        let new = self.since.unwrap_or(news.items.len())..news.items.len();
-        new.filter(|&i| news.items[i].change.tool == self.tool.name)
+    fn is_looking(&self, news: &News) -> bool {
+        self.looks_at.iter().any(|tool| news.is_looking_at(&tool.name))
     }
 }
 
@@ -114,7 +118,11 @@ impl Runner {
         let job = |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
-            can_run.then(|| Job::new(tool, command, logs.join(format!("{}.log", tool.name))))
+            let mut job = Job::new(tool, command, logs.join(format!("{}.log", tool.name)));
+            let follows =
+                |other: &&Tool| other.update.is_none() && other.after.contains(&tool.name);
+            job.looks_at.extend(config.tools.iter().filter(follows));
+            can_run.then_some(job)
         };
         let jobs: Vec<Job> = thread::scope(|scope| {
             let looks: Vec<_> = config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
@@ -141,10 +149,9 @@ impl Runner {
         self.last_tick = Instant::now();
         for i in 0..self.jobs.len() {
             let job = &self.jobs[i];
-            let is_looking = news.is_looking_at(&job.tool.name);
             match job.state {
                 State::Running => self.poll(i, news),
-                State::Waiting if !is_looking && self.waits_for(i).is_empty() => {
+                State::Waiting if !job.is_looking(news) && self.waits_for(i).is_empty() => {
                     self.start(i, news.items.len());
                 }
                 _ => {}
@@ -186,7 +193,10 @@ impl Runner {
     fn poll(&mut self, i: usize, news: &mut News) {
         let job = &mut self.jobs[i];
         job.elapsed = job.started.elapsed();
-        let exit = job.child.as_mut().and_then(|child| child.try_wait().transpose());
+        // Two looks at one tool could record the older versions last.
+        let is_looking = job.is_looking(news);
+        let child = job.child.as_mut().filter(|_| !is_looking);
+        let exit = child.and_then(|child| child.try_wait().transpose());
         let _ = job.log.read_new();
         if let Some(exit) = exit {
             job.child = None;
@@ -196,7 +206,7 @@ impl Runner {
                 _ => State::Failed,
             });
             // Even one that failed can have changed something first.
-            news.look_at(job.tool);
+            job.looks_at.iter().for_each(|tool| news.look_at(tool));
         }
         if let (Some(cancelled), Some(child)) = (job.cancelled, &job.child)
             && let Some(&(after, signal)) = CANCEL_SIGNALS.get(job.signals_sent)
@@ -205,7 +215,9 @@ impl Runner {
             job.signals_sent += 1;
             let _ = kill_process_group(Pid::from_child(child), signal);
         }
-        if let Some(state) = job.ending.take_if(|_| !news.is_looking_at(&job.tool.name)) {
+        if !job.is_looking(news)
+            && let Some(state) = job.ending.take()
+        {
             self.end(i, state, news);
         }
     }
@@ -213,12 +225,19 @@ impl Runner {
     fn end(&mut self, i: usize, state: State, news: &mut News) {
         // A step run again while the check ran can have changed its answer.
         let is_outdated = self.jobs.iter().any(|other| other.started > self.jobs[i].started);
+        let known: Vec<usize> = self.jobs.iter().flat_map(|job| job.changes.clone()).collect();
         let job = &mut self.jobs[i];
         if job.tool.is_check && job.cancelled.is_none() && is_outdated {
             return self.reset(i);
         }
-        if let Some(error) = news.failures.remove(job.tool.name.as_str()) {
-            job.log.add(&format!("warning: could not tell what changed: {error}"));
+        let new = job.since.unwrap_or(news.items.len())..news.items.len();
+        for tool in &job.looks_at {
+            let is_its = |i: &usize| news.items[*i].change.tool == tool.name && !known.contains(i);
+            job.changes.extend(new.clone().filter(is_its));
+            if let Some(error) = news.failures.remove(tool.name.as_str()) {
+                let name = &tool.name;
+                job.log.add(&format!("warning: could not tell what changed in {name}: {error}"));
+            }
         }
         let hide = &news.config.settings.hide;
         let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
@@ -266,7 +285,12 @@ impl Runner {
 
     fn reset(&mut self, i: usize) {
         let job = &mut self.jobs[i];
-        *job = Job { since: job.since, ..Job::new(job.tool, job.command, job.log.path.clone()) };
+        *job = Job {
+            since: job.since,
+            changes: mem::take(&mut job.changes),
+            looks_at: mem::take(&mut job.looks_at),
+            ..Job::new(job.tool, job.command, job.log.path.clone())
+        };
     }
 
     pub fn retry_failed(&mut self) {
@@ -392,8 +416,8 @@ mod tests {
         }
     }
 
-    fn changes(runner: &Runner, news: &News) -> Vec<String> {
-        let changes = runner.jobs[0].changes(news).map(|i| &news.items[i].change);
+    fn changes(job: &Job, news: &News) -> Vec<String> {
+        let changes = job.changes.iter().map(|&i| &news.items[i].change);
         changes.map(|change| format!("{} {}", change.name, change.versions())).collect()
     }
 
@@ -421,7 +445,7 @@ mod tests {
         fs::write(&list, "jq 2\n").unwrap();
         let mut news = News::load(news.config, news.store);
         tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(changes(&runner, &news), ["jq 2 → 3"]);
+        assert_eq!(changes(&runner.jobs[0], &news), ["jq 2 → 3"]);
         let all: Vec<_> = news.store.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
     }
@@ -440,7 +464,21 @@ mod tests {
         assert_eq!(news.store.history().len(), 1);
         fs::write(sandbox.dir.path().join("go"), "").unwrap();
         tick_until(&mut runner, &mut news, Runner::is_done);
-        assert_eq!(changes(&runner, &news), ["jq 1 → 2"]);
+        assert_eq!(changes(&runner.jobs[0], &news), ["jq 1 → 2"]);
+    }
+
+    #[test]
+    fn a_tool_without_an_update_is_looked_at_after_each_step_it_names() {
+        let sandbox = Sandbox::new();
+        fs::write(sandbox.dir.path().join("list"), "python 1\n").unwrap();
+        let (mut runner, mut news) = sandbox.runner(
+            "[first]\nupdate = 'echo python 2 >$D/list'\n\
+             [second]\nafter = 'first'\nupdate = 'echo python 3 >$D/list'\n\
+             [python]\nafter = ['first', 'second']\nversions = 'cat $D/list'",
+        );
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        let credited: Vec<_> = runner.jobs.iter().map(|job| changes(job, &news)).collect();
+        assert_eq!(credited, [["python 1 → 2"], ["python 2 → 3"]]);
     }
 
     #[test]
@@ -455,9 +493,10 @@ mod tests {
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Failed);
         runner.retry(0);
+        assert_eq!(changes(&runner.jobs[0], &news), ["jq 1 → 2"]);
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].state, State::Passed);
-        assert_eq!(changes(&runner, &news), ["jq 1 → 2", "fd 1 → 2"]);
+        assert_eq!(changes(&runner.jobs[0], &news), ["jq 1 → 2", "fd 1 → 2"]);
     }
 
     #[test]
@@ -550,7 +589,7 @@ mod tests {
         );
         tick_until(&mut runner, &mut news, Runner::is_done);
         let lines = &runner.jobs[0].log.lines;
-        let warning = "warning: could not tell what changed: no list";
+        let warning = "warning: could not tell what changed in tool: no list";
         assert_eq!(lines, &["unfinished", warning, "try again"]);
         assert_eq!(runner.jobs[0].notices, [warning]);
     }

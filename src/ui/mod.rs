@@ -117,8 +117,7 @@ impl App {
         loop {
             self.tick();
             let is_over = self.run.as_ref().is_none_or(|run| run.runner.is_done());
-            let is_quiet =
-                self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner, &self.news));
+            let is_quiet = self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner));
             if is_over && self.prompt == Prompt::Quit {
                 self.prompt = Prompt::None;
             }

@@ -64,7 +64,8 @@ pub struct Tool {
     pub update: Option<String>,
     /// What the update does, in a few words.
     pub about: Option<String>,
-    /// The tools whose updates have to be over before this one's starts.
+    /// The tools whose updates have to be over before this one's starts, or that
+    /// this one is looked at again after, where it has none.
     #[serde(deserialize_with = "one_or_many")]
     pub after: Vec<String>,
     /// Whether the update is safe to stop half way.

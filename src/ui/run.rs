@@ -72,7 +72,7 @@ impl RunView {
     pub fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
-        let changes = jobs.iter().flat_map(|job| job.changes(news));
+        let changes = jobs.iter().flat_map(|job| job.changes.iter().copied());
         changes.min_by_key(|&i| !news.items[i].is_breaking())
     }
 
@@ -136,7 +136,7 @@ impl RunView {
         let job = &self.runner.jobs[i];
         let mut title =
             format!("{} · {}", job.tool.name, job.tool.about.as_deref().unwrap_or(job.command));
-        let mut changes = report::change_lines(job.changes(news).map(|i| &news.items[i].change));
+        let mut changes = report::change_lines(job.changes.iter().map(|&i| &news.items[i].change));
         changes.extend(report::suspect_lines(job));
         let log = job.log.all_lines().skip(job.log.lines.len().saturating_sub(LOG_LINES));
         let coloured = |line: String| {
@@ -160,7 +160,7 @@ impl RunView {
 
     fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let width = usize::from(area.width).saturating_sub(4);
-        let changed = self.runner.jobs.iter().flat_map(|job| job.changes(news)).count();
+        let changed = self.runner.jobs.iter().map(|job| job.changes.len()).sum();
         let mut rows = vec![row(" ".into(), "summary", &count(changed), width).bold()];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
@@ -172,7 +172,7 @@ impl RunView {
                 (State::Waiting, []) => String::new(),
                 (State::Waiting, [name]) => format!("after {name}"),
                 (State::Waiting, names) => format!("after {} others", names.len()),
-                _ => format!("{} {}", count(job.changes(news).count()), duration(job.elapsed)),
+                _ => format!("{} {}", count(job.changes.len()), duration(job.elapsed)),
             };
             rows.push(row(icon, &job.tool.name, detail.trim(), width));
         }
