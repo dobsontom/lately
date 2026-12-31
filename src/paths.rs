@@ -11,6 +11,10 @@ pub fn config_file() -> PathBuf {
     base("XDG_CONFIG_HOME", ".config").join("config.toml")
 }
 
+pub fn cache_dir() -> PathBuf {
+    base("XDG_CACHE_HOME", ".cache")
+}
+
 pub fn state_dir() -> PathBuf {
     base("XDG_STATE_HOME", ".local/state")
 }

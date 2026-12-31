@@ -126,6 +126,17 @@ impl State {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
+    /// The time of the newest change already read.
+    pub fn seen(&self) -> Option<Timestamp> {
+        fs::read_to_string(self.dir.join("seen")).ok()?.trim().parse().ok()
+    }
+
+    pub fn mark_seen(&self, time: Timestamp) -> Result<()> {
+        let path = self.dir.join("seen");
+        fs::write(&path, format!("{time}\n"))
+            .with_context(|| format!("could not write {}", path.display()))
+    }
+
     /// Every change, oldest first.
     pub fn history(&self) -> Vec<Change> {
         fs::read_to_string(self.dir.join("history.jsonl"))

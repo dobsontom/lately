@@ -5,13 +5,16 @@ mod changelog;
 mod github;
 mod version;
 
-use std::path::Path;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
 
 use crate::config::Tool;
 use crate::history::Change;
-use crate::{shell, versions};
+use crate::{paths, shell, versions};
 pub use breaking::is_breaking;
 use github::{Release, Repo};
 use version::{Version, is_prerelease, prefix};
@@ -20,7 +23,7 @@ const MAX_LENGTH: usize = 60_000;
 /// Fewer letters than this in a release says no more than where to look.
 const ENOUGH: usize = 80;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notes {
     pub text: String,
     /// Where to read them in a browser.
@@ -33,7 +36,34 @@ impl Notes {
     }
 }
 
-pub fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
+/// The notes kept from last time, or else fetched and kept.
+pub fn cached(tool: &Tool, change: &Change) -> Result<Notes> {
+    let file = cache_file(tool, change);
+    if let Ok(kept) = fs::read_to_string(&file)
+        && let Ok(notes) = serde_json::from_str(&kept)
+    {
+        return Ok(notes);
+    }
+    let notes = fetch(tool, change)?;
+    let folder = file.parent().unwrap_or(&file);
+    // Without a cache it is only slower.
+    let _ = fs::create_dir_all(folder)
+        .and_then(|()| fs::write(&file, serde_json::to_string(&notes).unwrap_or_default()));
+    Ok(notes)
+}
+
+/// Named for everything the notes depend on, so changing where the config finds
+/// them, or this program, fetches them again.
+fn cache_file(tool: &Tool, change: &Change) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    let name = &change.name;
+    let config = (tool.source(name), tool.changelog(name));
+    (&change.tool, &change.old, &change.new, config, env!("CARGO_PKG_VERSION")).hash(&mut hasher);
+    let file = format!("{}-{:016x}.json", name.replace('/', "-"), hasher.finish());
+    paths::cache_dir().join("notes").join(file)
+}
+
+fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
     let mut notes = match (&change.new, versions::clone(tool, &change.name)) {
         (None, _) => bail!("this was removed"),
         (Some(_), Some(clone)) => from_clone(&clone, change)?,
