@@ -9,14 +9,7 @@ homepage = "https://github.com/dobsontom/lately"
 repository = "https://github.com/dobsontom/lately"
 keywords = ["changelog", "packages", "release-notes", "tui", "updates"]
 categories = ["command-line-utilities"]
-exclude = [
-  "/.editorconfig",
-  "/.github",
-  "/.oxfmtrc.jsonc",
-  "/assets",
-  "/dist-workspace.toml",
-  "/prek.toml",
-]
+include = ["/CHANGELOG.md", "/LICENSE", "/config.example.toml", "/src"]
 
 [dependencies]
 anstream = "1.0.1"

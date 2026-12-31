@@ -57,7 +57,7 @@ id = "oxfmt"
 priority = "format"
 name = "oxfmt"
 language = "system"
-entry = "oxfmt"
+entry = "oxfmt --no-error-on-unmatched-pattern"
 types_or = ["json", "markdown", "yaml"]
 
 [[repos.hooks]]

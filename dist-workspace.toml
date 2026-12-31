@@ -7,7 +7,6 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 github-attestations = true
 install-path = "~/.local/bin"
-install-updater = false
 installers = ["homebrew", "shell"]
 publish-jobs = ["homebrew"]
 tap = "dobsontom/homebrew-tap"
