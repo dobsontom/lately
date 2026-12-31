@@ -5,7 +5,7 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::notes::is_breaking;
-use crate::text::wrap;
+use crate::text::{add, wrap};
 
 /// Wraps by itself, since a paragraph cannot indent what it wraps.
 pub fn lines(text: &str, width: usize) -> Vec<Line<'static>> {
@@ -60,51 +60,38 @@ fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let marker = text.split(' ').next().unwrap_or_default();
     let number = marker.trim_end_matches(['.', ')']);
     let is_number = number.len() < marker.len() && number.parse::<u8>().is_ok();
-    let is_bullet = matches!(marker, "-" | "*" | "+");
+    let is_bullet = matches!(marker, "-" | "*" | "+" | "•");
     let mut start = " ".repeat(line.len() - text.len());
     let mut words = text;
-    if is_bullet || is_number || marker == "•" {
+    if is_bullet || is_number {
         start = format!("{start}{} ", if is_bullet { "•" } else { marker });
         words = text[marker.len()..].trim_start();
     }
     let indent = start.chars().count();
-    let mut letters = marked(words, style).into_iter();
-    let plain: String = letters.as_slice().iter().map(|(letter, _)| letter).collect();
-    let mut lines = Vec::new();
-    for part in wrap(&plain, width.saturating_sub(indent)) {
-        let mut spans = vec![Span::styled(start, style)];
-        for (letter, style) in letters.by_ref().take(part.chars().count()) {
-            match spans.last_mut() {
-                Some(span) if span.style == style => span.content.to_mut().push(letter),
-                _ => spans.push(Span::styled(letter.to_string(), style)),
-            }
-        }
-        lines.push(spans.into());
-        start = " ".repeat(indent);
-    }
-    lines
+    let mut line = Span::styled(start, style).into();
+    add_marked(&mut line, words, style);
+    wrap(line, indent, width)
 }
 
-/// Each letter with its style, leaving out the marks around code and bold text.
-fn marked(mut text: &str, style: Style) -> Vec<(char, Style)> {
-    let mut letters = Vec::new();
+/// Adds text to a line without the marks around code and bold text.
+fn add_marked(line: &mut Line, mut text: &str, style: Style) {
     while let Some(letter) = text.chars().next() {
         let between = |mark| {
             let (words, rest) = text.strip_prefix(mark)?.split_once(mark)?;
             (!words.is_empty() && words.trim() == words).then_some((words, rest))
         };
         if let Some((code, rest)) = between("`") {
-            letters.extend(code.chars().map(|letter| (letter, style.cyan())));
+            add(line, code, style.cyan());
             text = rest;
         } else if let Some((words, rest)) = between("**") {
-            letters.extend(marked(words, style.bold()));
+            add_marked(line, words, style.bold());
             text = rest;
         } else {
-            letters.push((letter, style));
-            text = &text[letter.len_utf8()..];
+            let (letter, rest) = text.split_at(letter.len_utf8());
+            add(line, letter, style);
+            text = rest;
         }
     }
-    letters
 }
 
 /// A line with each Markdown link cut to its words.

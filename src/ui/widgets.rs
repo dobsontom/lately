@@ -7,7 +7,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, HighlightSpacing, List, Padding, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, HighlightSpacing, List, Padding, Paragraph};
+
+use crate::text::wrap;
 
 /// The width below which two panes go one above the other.
 pub const SIDE_BY_SIDE: u16 = 84;
@@ -92,7 +94,7 @@ impl TextPane {
         frame: &mut Frame,
         area: Rect,
         title: &str,
-        lines: Vec<Line>,
+        lines: Vec<Line<'static>>,
         from_end: bool,
     ) {
         let mut block = pane(title);
@@ -100,13 +102,14 @@ impl TextPane {
             block = block.border_style(Style::new().cyan());
         }
         let inner = block.inner(area);
-        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let height = u16::try_from(text.line_count(inner.width)).unwrap_or(u16::MAX);
+        let fit = |line| wrap(line, 0, inner.width.into());
+        let lines: Vec<Line> = lines.into_iter().flat_map(fit).collect();
+        let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
         self.height = inner.height;
         self.max = height.saturating_sub(inner.height);
         let start = if from_end { self.max } else { 0 };
         self.at = self.scroll.unwrap_or(start).min(self.max);
-        frame.render_widget(text.block(block).scroll((self.at, 0)), area);
+        frame.render_widget(Paragraph::new(lines).block(block).scroll((self.at, 0)), area);
     }
 }
 

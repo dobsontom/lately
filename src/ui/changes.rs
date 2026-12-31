@@ -254,14 +254,11 @@ fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
             vec![format!("{} reading these beside your config", spinner()).magenta().into()]
         }
         None => return Vec::new(),
-        Some(Err(error)) => {
-            let parts = error.lines().flat_map(|line| text::wrap(line, inner));
-            parts.map(|part| part.red().into()).collect()
-        }
+        Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
         Some(Ok(text)) => markdown::lines(text, inner),
     };
     let mut lines = vec!["What this means for your config".magenta().bold().into()];
-    lines.extend(answer);
+    lines.extend(answer.into_iter().flat_map(|line| text::wrap(line, 0, inner)));
     for line in &mut lines {
         line.spans.insert(0, bar.clone());
     }

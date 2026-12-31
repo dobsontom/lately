@@ -56,11 +56,10 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
 fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
     let styled = |line: &String| {
         let style = Style { fg: notice(line), ..Style::new() };
-        let parts = wrap(line, width.unwrap_or(usize::MAX));
-        parts.into_iter().map(move |part| Line::from(Span::styled(part, style)))
+        Line::from(Span::styled(line.clone(), style))
     };
     if job.state != State::Failed {
-        return job.notices.iter().flat_map(styled).collect();
+        return job.notices.iter().map(styled).collect();
     }
     let log: Vec<String> = job.log.all_lines().filter(|line| !line.trim().is_empty()).collect();
     let hidden = log.len().saturating_sub(failure_lines);
@@ -71,7 +70,7 @@ fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'
             if width.is_none() { format!(" in {}", job.log.path.display()) } else { String::new() };
         lines.push(format!("… {hidden} earlier lines{place}").dim().into());
     }
-    lines.extend(log[hidden..].iter().flat_map(styled));
+    lines.extend(log[hidden..].iter().map(styled));
     lines.extend(suspect_lines(job));
     lines
 }
@@ -110,10 +109,9 @@ pub fn run_lines(
         vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
     };
 
-    let room = width.map(|width| width.saturating_sub(name_width + 4));
     let mut lines = Vec::new();
     for job in jobs {
-        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, room));
+        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, width));
         for (i, line) in about.enumerate() {
             let label = match job.state {
                 _ if i > 0 => label(" ".into(), ""),
@@ -133,7 +131,8 @@ pub fn run_lines(
         line.extend(is_breaking.then(|| "   breaking change".yellow()));
         lines.push(line.into());
     }
-    lines
+    let fit = |line| wrap(line, name_width + 4, width.unwrap_or(usize::MAX));
+    lines.into_iter().flat_map(fit).collect()
 }
 
 pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {

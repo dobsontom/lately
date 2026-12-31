@@ -5,8 +5,8 @@ use std::time::Duration;
 use anstream::adapter::strip_str;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
-use ratatui::style::Color;
-use ratatui::text::Span;
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span, StyledGrapheme};
 
 /// What a terminal would leave on the line: no escape sequences, and only what
 /// follows the last carriage return.
@@ -32,19 +32,37 @@ pub fn notice(line: &str) -> Option<Color> {
     }
 }
 
-/// The text broken between words, except where a word alone is too long.
-pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_inclusive(' ') {
-        let line = lines.last_mut().expect("starts with one");
-        let length = Span::raw(&*line).width() + Span::raw(word.trim_end()).width();
-        if length <= width || line.trim().is_empty() {
-            line.push_str(word);
-        } else {
-            lines.push(word.to_string());
+/// The line broken to fit, inside a word only where that alone is too long. What
+/// follows the first break is set in by `indent`.
+pub fn wrap(line: Line<'static>, indent: usize, width: usize) -> Vec<Line<'static>> {
+    if line.width() <= width {
+        return vec![line];
+    }
+    let size = |letter: &StyledGrapheme| Span::raw(letter.symbol).width();
+    let letters: Vec<_> = line.styled_graphemes(Style::new()).collect();
+    let mut lines = vec![Line::default()];
+    let mut used = 0;
+    let mut start = letters.iter().take_while(|letter| letter.symbol == " ").count().max(indent);
+    for word in letters.split_inclusive(|letter| letter.symbol == " ") {
+        let whole = word.iter().filter(|letter| letter.symbol != " ").map(size).sum();
+        for (i, letter) in word.iter().enumerate() {
+            let needed = if i == 0 && used > start { whole } else { size(letter) };
+            if used + needed > width && letter.symbol != " " {
+                lines.push(" ".repeat(indent).into());
+                (used, start) = (indent, indent);
+            }
+            used += size(letter);
+            add(lines.last_mut().expect("starts with one"), letter.symbol, letter.style);
         }
     }
     lines
+}
+
+pub fn add(line: &mut Line, text: &str, style: Style) {
+    match line.spans.last_mut() {
+        Some(span) if span.style == style => span.content.to_mut().push_str(text),
+        _ => line.push_span(Span::styled(text.to_string(), style)),
+    }
 }
 
 pub fn duration(time: Duration) -> String {
@@ -86,7 +104,12 @@ mod tests {
 
     #[test]
     fn a_wrapped_line_keeps_its_indent() {
-        assert_eq!(wrap("   | one two", 9), ["   | one ", "two"]);
+        let read = |line: &'static str, indent| {
+            let lines = wrap(line.into(), indent, 9);
+            lines.iter().map(Line::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(read("   | one two", 0), ["   | one ", "two"]);
+        assert_eq!(read("- one /a/long/path", 2), ["- one ", "  /a/long", "  /path"]);
     }
 
     #[test]
