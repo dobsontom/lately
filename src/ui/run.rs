@@ -136,7 +136,7 @@ impl RunView {
             return self.text.draw(frame, right, "summary", lines, false);
         };
         let job = &self.runner.jobs[i];
-        let title = format!("{} · {}", job.step.name, job.step.command);
+        let title = format!("{} · {}", job.step.name, job.step.about);
         let log: Vec<String> = job.log.all_lines().collect();
         let log: Vec<Line> = log[log.len().saturating_sub(LOG_LINES)..]
             .iter()

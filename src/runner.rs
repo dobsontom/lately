@@ -37,6 +37,7 @@ impl State {
 pub struct Step {
     pub name: String,
     pub command: String,
+    pub about: String,
     after: Vec<String>,
     pub can_cancel: bool,
     /// The check runs after everything else.
@@ -331,6 +332,7 @@ fn step(tool: &Tool) -> Option<Step> {
     let is_here = shell::is_installed(&command) && tool.when.as_deref().is_none_or(shell::passes);
     is_here.then(|| Step {
         name: tool.name.clone(),
+        about: tool.about.clone().unwrap_or_else(|| command.clone()),
         command,
         after: tool.after.clone(),
         can_cancel: tool.can_cancel,
@@ -341,6 +343,7 @@ fn step(tool: &Tool) -> Option<Step> {
 fn check(config: &Config) -> Option<Step> {
     Some(Step {
         name: "health check".into(),
+        about: "whether things still work".into(),
         command: config.settings.check.clone()?,
         after: Vec::new(),
         can_cancel: true,

@@ -75,6 +75,9 @@ pub struct App {
     look: Look,
     message: String,
     has_read: bool,
+    /// Whether a key has been pressed. Until then, an update with nothing to read
+    /// closes by itself.
+    is_used: bool,
     help: bool,
     quit: Quit,
     frame: usize,
@@ -91,6 +94,7 @@ impl App {
             look: Look::default(),
             message: String::new(),
             has_read: view == View::Changes,
+            is_used: false,
             help: false,
             quit: Quit::No,
             frame: 0,
@@ -106,11 +110,12 @@ impl App {
         Ok(app.look.warnings)
     }
 
-    /// Follows an update to its end. Returns whether everything passed.
-    pub fn update(news: News, runner: Runner) -> Result<bool> {
+    /// Follows an update to its end, on one line if compact. Returns whether
+    /// everything passed.
+    pub fn update(news: News, runner: Runner, is_compact: bool) -> Result<bool> {
         let mut app = App::new(news, String::new(), View::Run);
         app.run = Some(RunView::new(runner));
-        if app.follow()? {
+        if !is_compact || app.follow()? {
             app.open()?;
         }
         let Some(RunView { runner, .. }) = &app.run else {
@@ -147,6 +152,7 @@ impl App {
             live.draw(live::progress(runner, self.spinner(), is_stopping))?;
             for key in keys_within(TICK)? {
                 if !is_ctrl_c(key) {
+                    self.is_used = true;
                     return Ok(true);
                 }
                 if self.quit == Quit::Stopping {
@@ -169,7 +175,11 @@ impl App {
         loop {
             self.tick();
             let is_over = self.run.as_ref().is_none_or(|run| run.runner.is_done());
-            if self.quit == Quit::Now || (self.quit == Quit::Stopping && is_over) {
+            let is_quiet = self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner));
+            if self.quit == Quit::Now
+                || (self.quit == Quit::Stopping && is_over)
+                || (is_quiet && !self.is_used)
+            {
                 return Ok(());
             }
             terminal.draw(|frame| self.draw(frame))?;
@@ -202,6 +212,7 @@ impl App {
     // === Keys ===
 
     fn press(&mut self, key: KeyEvent) {
+        self.is_used = true;
         self.message.clear();
         if self.changes.is_typing && !is_ctrl_c(key) {
             self.changes.press(key, &mut self.news);

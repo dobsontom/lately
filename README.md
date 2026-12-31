@@ -21,8 +21,8 @@ $ lately update
 - Sees every change, whether you made it, another program did, or the tool updated itself.
 - Finds the release notes for every version in between, from the project's GitHub releases, its
   changelog, or its commits.
-- Runs your updates side by side, in the order you need. They take up one line until you press a
-  key, which opens their logs, where you can cancel a step or run it again.
+- Runs your updates side by side, in the order you need, and shows each one's log as it goes. You
+  can cancel a step or run it again.
 - Can check that things still work after an update, and list what has changed since they last did.
 - Can ask a language model what in the notes affects your own config.
 
@@ -77,6 +77,7 @@ Commands run with `sh`, from the config's own folder. A tool that isn't installe
 | `source`     | an address, or a command that prints one, leading to a package's GitHub repo     |
 | `changelog`  | the file in that repo with the release notes, if they aren't found without it    |
 | `update`     | a command that updates everything the tool has                                   |
+| `about`      | a few words on what the update does, to show in place of the command             |
 | `after`      | the tools whose updates have to finish before this one's starts                  |
 | `can_cancel` | `false` if the update isn't safe to stop half way                                |
 | `when`       | a shell test that has to pass for the tool to be used, such as `test -d ~/.tmux` |
@@ -109,6 +110,7 @@ The `[settings]` table is for everything that isn't about one tool:
 
 | Option    | Set it to                                                                     |
 | --------- | ----------------------------------------------------------------------------- |
+| `compact` | `true` to keep an update to one line until you press a key                    |
 | `check`   | a command to run after every update, which fails if something no longer works |
 | `hide`    | text, or a list of it, that marks a warning as one not to show again          |
 | `explain` | a command that reads a prompt and prints an answer, such as `claude --print`  |

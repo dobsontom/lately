@@ -70,9 +70,10 @@ fn run(cli: Cli) -> Result<bool> {
     let is_interactive = stdin().is_terminal() && stdout().is_terminal();
     if let Some(Action::Update) = cli.command {
         let runner = Runner::new(Arc::clone(&config), Arc::clone(&state), is_interactive)?;
+        let is_compact = config.settings.compact;
         let news = News::load(config, state);
         return if is_interactive {
-            ui::App::update(news, runner)
+            ui::App::update(news, runner, is_compact)
         } else {
             Ok(update_plainly(news, runner))
         };

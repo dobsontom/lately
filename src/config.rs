@@ -25,6 +25,9 @@ pub struct Settings {
     /// A command that fails where something installed no longer works, run after
     /// every update.
     pub check: Option<String>,
+    /// Whether an update stays on one line until a key is pressed.
+    #[serde(default)]
+    pub compact: bool,
     /// Warnings with any of these in them are left in the log.
     #[serde(default, deserialize_with = "one_or_many")]
     pub hide: Vec<String>,
@@ -55,6 +58,8 @@ pub struct Tool {
     pub changelog: Option<String>,
     /// A command that updates everything the tool has.
     pub update: Option<String>,
+    /// What the update does, in a few words.
+    pub about: Option<String>,
     /// The tools whose updates have to be over before this one's starts.
     #[serde(default, deserialize_with = "one_or_many")]
     pub after: Vec<String>,
