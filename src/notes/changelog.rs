@@ -11,33 +11,54 @@ pub fn is_changelog(file: &str) -> bool {
     )
 }
 
-/// What a changelog with its newest version first says after `old`, up to and
-/// including `new`, or about `new` alone with no `old`. None where no heading
-/// names a version in that range.
-pub fn between(text: &str, old: Option<&Version>, new: &Version) -> Option<String> {
-    let mut taken = Vec::new();
-    for line in text.lines() {
-        match heading(line) {
-            Some(named) if old.map_or(&named < new, |old| &named <= old) => break,
-            Some(named) if &named <= new => taken.push(line),
-            _ if !taken.is_empty() => taken.push(line),
+/// What a changelog says after `old`, up to and including `new`. None where no
+/// heading names a version in that range.
+pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let line = |i: usize| lines.get(i).copied().unwrap_or_default();
+    let mut is_code = false;
+    let mut start = None;
+    for i in 0..lines.len() {
+        is_code ^= line(i).trim_start_matches([' ', '\t', '-', '*']).starts_with("```");
+        let before = i.checked_sub(1).map_or("", line);
+        // One level below a version's heading can still be a version, since some
+        // projects write a patch release smaller. Any deeper is about something
+        // else, as in "#### Python 3.10".
+        let is_part = start.is_some_and(|start| level(line(i)) > level(line(start)) + 1);
+        if is_code || is_part || !is_heading(before, line(i), line(i + 1)) {
+            continue;
+        }
+        match (version(line(i)), start) {
+            (Some(named), Some(start)) if named <= *old => return Some(lines[start..i].join("\n")),
+            (Some(named), None) if named > *old && named <= *new => start = Some(i),
             _ => {}
         }
     }
-    (!taken.is_empty()).then(|| taken.join("\n"))
+    Some(lines[start?..].join("\n"))
 }
 
-/// The version a heading names: a short line that is no bullet, no continuation
-/// of one, and no sentence. The newest on it counts, as in "CHANGES FROM 3.8a TO
-/// 3.8b".
-fn heading(line: &str) -> Option<Version> {
-    if line.len() >= 80 || line.starts_with([' ', '\t', '-', '*']) || line.ends_with('.') {
-        return None;
-    }
+fn level(line: &str) -> usize {
+    line.bytes().take_while(|&byte| byte == b'#').count()
+}
+
+/// Marked as one, or a short line on its own that is no bullet and no sentence. A
+/// line of a wrapped paragraph can name an older version too.
+fn is_heading(before: &str, line: &str, after: &str) -> bool {
+    const MARKS: [char; 6] = [' ', '\t', '-', '*', '=', '~'];
+    let is_alone = before.trim().is_empty() && (after.is_empty() || after.starts_with(MARKS));
+    (is_alone || level(line) > 0)
+        && line.len() < 80
+        && !line.starts_with(MARKS)
+        && !line.ends_with('.')
+}
+
+/// The newest on a line counts, as in "CHANGES FROM 3.8a TO 3.8b".
+fn version(line: &str) -> Option<Version> {
     // A Markdown link's address can hold the previous version too.
     let line = line.split("](").next().unwrap_or(line);
     line.split_whitespace()
-        .filter(|word| word.contains('.') && !word.contains("://"))
+        // The dot after a list's number is not a version's.
+        .filter(|word| word.trim_end_matches('.').contains('.') && !word.contains("://"))
         .map(Version::parse)
         .max()
         .filter(|version| !version.is_empty())
@@ -48,8 +69,7 @@ mod tests {
     use super::*;
 
     fn cut(text: &str, old: &str, new: &str) -> String {
-        let old = (!old.is_empty()).then(|| Version::parse(old));
-        between(text, old.as_ref(), &Version::parse(new)).unwrap_or_default()
+        between(text, &Version::parse(old), &Version::parse(new)).unwrap_or_default()
     }
 
     #[test]
@@ -58,11 +78,24 @@ mod tests {
                     * Fix a crash\n  from 3.7\n\nCHANGES FROM 3.7c TO 3.8\n\n* Old.\n";
         let newest = "CHANGES FROM 3.8a TO 3.8b\n\n* Fix kill-window.\n";
         assert_eq!(cut(tmux, "3.8a", "3.8b"), newest);
-        assert_eq!(cut(tmux, "", "3.8b"), newest);
         let older = "CHANGES FROM 3.8 TO 3.8a\n\n* Fix a crash\n  from 3.7\n";
         assert_eq!(cut(tmux, "3.8", "3.8b"), format!("{newest}\n{older}"));
         assert_eq!(cut(tmux, "3.8", "3.8a"), older);
         assert_eq!(cut(tmux, "3.8b", "3.9"), "");
+    }
+
+    #[test]
+    fn an_older_version_named_inside_a_section_does_not_end_it() {
+        for inside in [
+            "11.0.1 is a patch release that fixes a regression introduced\nin ripgrep 11.0.0 for\nlong lines",
+            "```jsx\n// Input\n\n# Prettier 11.0.0\n\n```",
+            "### 1. Raw mode",
+            "#### Python 3.10 support",
+        ] {
+            let text = format!("## 11.0.1\n\n{inside}\n\n* fix\n\n## 11.0.0\n\n* old\n");
+            let expected = format!("## 11.0.1\n\n{inside}\n\n* fix\n");
+            assert_eq!(cut(&text, "11.0.0", "11.0.1"), expected);
+        }
     }
 
     #[test]

@@ -14,54 +14,44 @@ use crate::history::{Change, Store};
 use crate::notes::{self, Notes};
 use crate::versions::{self, Versions};
 
-const AT_ONCE: usize = 4;
+const AT_ONCE: usize = 8;
 /// How many unread changes are checked for breaking ones before being opened.
 const AHEAD: usize = 20;
 
-/// Something being fetched, empty until its thread is done.
-type Pending<T> = Arc<OnceLock<Result<T, String>>>;
+type Answer<T> = Arc<OnceLock<Result<T, String>>>;
+
+/// Something fetched in the background, once it is asked for.
+pub struct Pending<T>(Option<Answer<T>>);
+
+impl<T> Pending<T> {
+    /// None until it is here, or could not be had.
+    pub fn get(&self) -> Option<&Result<T, String>> {
+        self.0.as_ref()?.get()
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.0.is_some() && self.get().is_none()
+    }
+}
 
 fn start<T: Send + Sync + 'static>(
     fetch: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Pending<T> {
-    let pending = Pending::default();
-    let result = Arc::clone(&pending);
+) -> Answer<T> {
+    let answer = Answer::default();
+    let result = Arc::clone(&answer);
     thread::spawn(move || result.set(fetch().map_err(|error| format!("{error:#}"))));
-    pending
-}
-
-fn is_waiting<T>(pending: Option<&Pending<T>>) -> bool {
-    pending.is_some_and(|pending| pending.get().is_none())
+    answer
 }
 
 pub struct Item {
     pub change: Change,
-    notes: Option<Pending<Notes>>,
-    explanation: Option<Pending<String>>,
-    breaking: OnceLock<bool>,
+    pub notes: Pending<Notes>,
+    pub explanation: Pending<String>,
 }
 
 impl Item {
     fn new(change: Change) -> Item {
-        Item { change, notes: None, explanation: None, breaking: OnceLock::new() }
-    }
-
-    /// None until they are here, or could not be fetched.
-    pub fn notes(&self) -> Option<&Result<Notes, String>> {
-        self.notes.as_ref()?.get()
-    }
-
-    pub fn is_fetching(&self) -> bool {
-        is_waiting(self.notes.as_ref())
-    }
-
-    /// None until it is here, or could not be had.
-    pub fn explanation(&self) -> Option<&Result<String, String>> {
-        self.explanation.as_ref()?.get()
-    }
-
-    pub fn is_explaining(&self) -> bool {
-        is_waiting(self.explanation.as_ref())
+        Item { change, notes: Pending(None), explanation: Pending(None) }
     }
 
     /// Something new here has nothing of the user's to break.
@@ -70,9 +60,7 @@ impl Item {
     }
 
     pub fn is_breaking(&self) -> bool {
-        self.can_break()
-            && matches!(self.notes(), Some(Ok(notes))
-                if *self.breaking.get_or_init(|| notes.is_breaking()))
+        self.can_break() && matches!(self.notes.get(), Some(Ok(Notes { is_breaking: true, .. })))
     }
 }
 
@@ -171,7 +159,7 @@ impl News {
 
     /// Whether the check of what is unread, from one place on, is still going.
     pub fn is_checking(&self, from: usize) -> bool {
-        self.ahead().any(|i| i >= from && self.items[i].notes().is_none())
+        self.ahead().any(|i| i >= from && self.items[i].notes.get().is_none())
     }
 
     /// Takes in what has arrived, and starts on more.
@@ -180,7 +168,7 @@ impl News {
         // Those kept from last time need no room.
         let mut unasked: Vec<usize> = self.ahead().collect();
         unasked.retain(|&i| !self.has_kept(i));
-        let fetching = self.items.iter().filter(|item| item.is_fetching()).count();
+        let fetching = self.items.iter().filter(|item| item.notes.is_waiting()).count();
         for i in unasked.into_iter().take(AT_ONCE.saturating_sub(fetching)) {
             self.fetch(i);
         }
@@ -189,25 +177,25 @@ impl News {
     /// Whether a change's notes are here already, or were kept from last time.
     pub fn has_kept(&mut self, i: usize) -> bool {
         let Item { change, notes, .. } = &mut self.items[i];
-        if notes.is_none() {
+        if notes.0.is_none() {
             let kept = notes::kept(self.config, change);
-            *notes = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
+            notes.0 = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
         }
-        notes.is_some()
+        notes.0.is_some()
     }
 
     /// Asks for a change's notes, unless they have been asked for already.
-    pub fn fetch(&mut self, i: usize) -> Pending<Notes> {
+    pub fn fetch(&mut self, i: usize) -> Answer<Notes> {
         let Item { change, notes, .. } = &mut self.items[i];
         let (config, change) = (self.config, change.clone());
-        Arc::clone(notes.get_or_insert_with(|| start(move || notes::fetch(config, &change))))
+        Arc::clone(notes.0.get_or_insert_with(|| start(move || notes::fetch(config, &change))))
     }
 
     /// Asks what a change means for the user's config, once its notes are here.
     pub fn explain(&mut self, i: usize) {
         let notes = self.fetch(i);
         let (config, change) = (self.config, self.items[i].change.clone());
-        self.items[i].explanation = Some(start(move || {
+        self.items[i].explanation.0 = Some(start(move || {
             let notes = notes.wait().as_ref().map_err(|error| anyhow!("{error}"))?;
             explain(config, &change, notes)
         }));

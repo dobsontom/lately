@@ -118,10 +118,10 @@ impl ChangesView {
         if news.config.settings.explain.is_none() {
             return Err("set `explain` in the config to ask what affects yours".into());
         }
-        let has_notes = |i: &usize| !matches!(news.items[*i].notes(), Some(Err(_)));
+        let has_notes = |i: &usize| !matches!(news.items[*i].notes.get(), Some(Err(_)));
         let selected = self.selected(news).filter(has_notes);
         let i = selected.ok_or("there are no release notes to explain")?;
-        if !news.items[i].is_explaining() {
+        if !news.items[i].explanation.is_waiting() {
             news.explain(i);
         }
         self.notes.reset();
@@ -130,7 +130,7 @@ impl ChangesView {
 
     fn open_in_browser(&self, news: &News) -> Result<(), String> {
         let selected = self.selected(news).map(|i| &news.items[i]);
-        let Some(Ok(notes)) = selected.and_then(Item::notes) else {
+        let Some(Ok(notes)) = selected.and_then(|item| item.notes.get()) else {
             return Err("there are no release notes to open".into());
         };
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -152,9 +152,9 @@ impl ChangesView {
         }
         let selected = self.selected(news).map(|i| &news.items[i]);
         if let Some(item) = selected
-            && matches!(item.notes(), Some(Ok(_)))
+            && matches!(item.notes.get(), Some(Ok(_)))
         {
-            let is_asked = item.is_explaining() || item.explanation().is_some();
+            let is_asked = item.explanation.is_waiting() || item.explanation.get().is_some();
             if news.config.settings.explain.is_some() && !is_asked {
                 hints.push(("e", "ask what affects my config"));
             }
@@ -180,7 +180,7 @@ impl ChangesView {
         };
         let item = &news.items[i];
         let mut lines = explanation_lines(item);
-        lines.extend(match item.notes() {
+        lines.extend(match item.notes.get() {
             Some(Ok(notes)) => notes_lines(&notes.text),
             Some(Err(error)) => vec![error.clone().dim().into()],
             None => vec!["fetching…".dim().into()],
@@ -206,9 +206,9 @@ impl ChangesView {
                 self.list.select(Some(rows.len()));
             }
             let icon = match () {
-                () if item.is_explaining() => spinner().magenta(),
-                () if matches!(item.explanation(), Some(Ok(_))) => "✦".magenta(),
-                () if item.is_fetching() => spinner().cyan(),
+                () if item.explanation.is_waiting() => spinner().magenta(),
+                () if matches!(item.explanation.get(), Some(Ok(_))) => "✦".magenta(),
+                () if item.notes.is_waiting() => spinner().cyan(),
                 () if item.is_breaking() => "!".yellow().bold(),
                 () if news.unread().contains(&i) => "•".cyan(),
                 () => " ".into(),
@@ -231,8 +231,8 @@ impl ChangesView {
 }
 
 fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
-    let mut lines: Vec<Line> = match item.explanation() {
-        None if item.is_explaining() => {
+    let mut lines: Vec<Line> = match item.explanation.get() {
+        None if item.explanation.is_waiting() => {
             vec![format!("{} reading these beside your config", spinner()).magenta().into()]
         }
         None => return Vec::new(),
@@ -249,7 +249,7 @@ fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
 fn notes_lines(text: &str) -> Vec<Line<'static>> {
     text.lines()
         .map(|line| {
-            let line = without_addresses(&line.replace('\t', "    "));
+            let line = without_addresses(line);
             let heading = line.starts_with('#').then(|| line.trim_start_matches(['#', ' ']));
             match heading {
                 _ if is_breaking(&line) => {

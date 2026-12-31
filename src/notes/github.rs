@@ -13,7 +13,6 @@ use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
 use ureq::tls::{RootCerts, TlsConfig};
 
-use super::Notes;
 use crate::shell;
 
 const API: &str = "https://api.github.com/";
@@ -26,7 +25,6 @@ pub struct Repo(String);
 pub struct Release {
     pub tag_name: String,
     pub body: Option<String>,
-    pub draft: bool,
     pub prerelease: bool,
 }
 
@@ -88,9 +86,9 @@ impl Repo {
         Ok(files.filter_map(|file| Some(file["name"].as_str()?.into())).collect())
     }
 
-    pub fn file(&self, tag: &str, path: &str) -> Result<Notes> {
+    pub fn file(&self, tag: &str, path: &str) -> Result<(String, String)> {
         let text = get(&format!("https://raw.githubusercontent.com/{}/{tag}/{path}", self.0))?;
-        Ok(Notes { text, url: format!("{}/blob/{tag}/{path}", self.url()) })
+        Ok((text, format!("{}/blob/{tag}/{path}", self.url())))
     }
 
     /// The first line of each commit between two tags, newest first.
@@ -152,12 +150,11 @@ fn agent() -> &'static Agent {
 fn token() -> Option<&'static str> {
     static TOKEN: OnceLock<Option<String>> = OnceLock::new();
     let find = || {
-        let set = |name| std::env::var(name).ok();
+        let set = |name| std::env::var(name).ok().filter(|token| !token.is_empty());
         set("GITHUB_TOKEN")
             .or_else(|| set("GH_TOKEN"))
             .or_else(|| shell::capture(Command::new("gh").args(["auth", "token"])).ok())
             .map(|token| token.trim().to_string())
-            .filter(|token| !token.is_empty())
     };
     TOKEN.get_or_init(find).as_deref()
 }

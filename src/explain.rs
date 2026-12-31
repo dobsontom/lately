@@ -119,7 +119,7 @@ mod tests {
             new: Some("0.13.0".into()),
             commits: None,
         };
-        let notes = Notes { text: "number is gone".into(), url: String::new() };
+        let notes = Notes { text: "number is gone".into(), url: String::new(), is_breaking: false };
         let sent = explain(&Config::parse(&config).unwrap(), &change, &notes).unwrap();
         assert!(sent.contains("<tool>neovim 0.12.7 → 0.13.0</tool>"), "{sent}");
         assert!(sent.contains("number is gone"), "{sent}");
@@ -130,7 +130,7 @@ mod tests {
         }
 
         // More than a pipe holds, to a command that answers as it reads.
-        let notes = Notes { text: "long ".repeat(50_000), url: String::new() };
+        let notes = Notes { text: "long ".repeat(50_000), url: String::new(), is_breaking: false };
         let sent = explain(&Config::parse(&config).unwrap(), &change, &notes).unwrap();
         assert!(sent.contains(&notes.text));
     }
