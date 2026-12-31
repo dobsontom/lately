@@ -1,5 +1,6 @@
 //! What a project says changed between two versions.
 
+mod breaking;
 mod changelog;
 mod github;
 mod version;
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::config::Tool;
 use crate::history::Change;
 use crate::{shell, versions};
+pub use breaking::is_breaking;
 use github::{Release, Repo};
 use version::{Version, is_prerelease, prefix};
 
@@ -23,6 +25,12 @@ pub struct Notes {
     pub text: String,
     /// Where to read them in a browser.
     pub url: String,
+}
+
+impl Notes {
+    pub fn is_breaking(&self) -> bool {
+        self.text.lines().any(is_breaking)
+    }
 }
 
 pub fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {

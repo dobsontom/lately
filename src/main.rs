@@ -56,7 +56,8 @@ fn run(cli: Cli) -> Result<()> {
         let tool = config.tools.iter().find(|tool| tool.name == change.tool);
         let tool = tool.with_context(|| format!("[{}] is not in the config", change.tool))?;
         let notes = notes::fetch(tool, change)?;
-        println!("{} {}\n{}\n\n{}", change.name, change.versions(), notes.url, notes.text);
+        let flag = if notes.is_breaking() { "  breaking change" } else { "" };
+        println!("{} {}{flag}\n{}\n\n{}", change.name, change.versions(), notes.url, notes.text);
         return Ok(());
     }
     for change in history.iter().rev() {
