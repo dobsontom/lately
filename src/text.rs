@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use anstream::adapter::strip_str;
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use ratatui::style::Color;
@@ -57,12 +56,9 @@ pub fn duration(time: Duration) -> String {
     }
 }
 
-pub fn day(time: Timestamp) -> Date {
-    time.to_zoned_datetime(TimeZone::system()).date()
-}
-
-/// A day in words, counted back from today within the last week.
-pub fn day_name(day: Date) -> String {
+/// Its day in words, counted back from today within the last week.
+pub fn day(time: Timestamp) -> String {
+    let day = time.to_zoned_datetime(TimeZone::system()).date();
     let today = ZonedDateTime::now().date();
     match (today - day).get_days() {
         0 => "today".into(),

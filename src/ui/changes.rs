@@ -207,7 +207,7 @@ impl ChangesView {
             let its_section = if now.duration_since(change.time) < RECENT {
                 "recent".to_string()
             } else {
-                text::day_name(text::day(change.time))
+                text::day(change.time)
             };
             if its_section != section {
                 if !rows.is_empty() {

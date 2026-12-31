@@ -11,7 +11,7 @@ use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, spl
 use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
-use crate::text::{day, day_name, duration, notice};
+use crate::text::{duration, notice};
 
 const LIST_WIDTH: u16 = 32;
 /// The end of a log is all that is drawn, since wrapping it costs time on every
@@ -142,7 +142,8 @@ impl RunView {
         };
         let log: Vec<Line> = log.map(coloured).collect();
         if log.is_empty() {
-            let lines = if changes.is_empty() { self.nothing_logged(i, news) } else { changes };
+            let nothing = || vec![self.nothing_logged(i).into()];
+            let lines = if changes.is_empty() { nothing() } else { changes };
             return self.text.draw(frame, right, &title, lines, false);
         }
         if !changes.is_empty() {
@@ -189,25 +190,15 @@ impl RunView {
         vec![if is_done { "everything is up to date" } else { "nothing yet" }.dim().into()]
     }
 
-    fn nothing_logged(&self, i: usize, news: &News) -> Vec<Line<'static>> {
-        let job = &self.runner.jobs[i];
-        let status = match (job.state, &self.runner.waits_for(i)[..]) {
+    fn nothing_logged(&self, i: usize) -> String {
+        match (self.runner.jobs[i].state, &self.runner.waits_for(i)[..]) {
             (State::Waiting, []) => "about to start".into(),
             (State::Waiting, names) => format!("waiting for {}", names.join(", ")),
             (State::Running, _) => "running, with nothing printed yet".into(),
             (State::Passed, _) => "nothing to update".into(),
             (State::Failed, _) => "failed without printing anything".into(),
             (State::Cancelled, _) => "cancelled before it printed anything".into(),
-        };
-        let mut lines = vec![status.into()];
-        let changes = news.items.iter().map(|item| &item.change);
-        let past = changes.filter(|change| change.tool == job.tool.name);
-        if let Some(last) = past.clone().next_back() {
-            let when = format!("last changed {}:", day_name(day(last.time)));
-            lines.extend([Line::default(), when.dim().into()]);
-            lines.extend(report::change_lines(past.filter(|change| change.time == last.time)));
         }
-        lines
     }
 }
 
