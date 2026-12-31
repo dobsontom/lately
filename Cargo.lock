@@ -688,6 +688,7 @@ dependencies = [
  "glob",
  "jiff",
  "ratatui",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

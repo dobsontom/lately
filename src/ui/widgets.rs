@@ -7,6 +7,9 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 
+/// The width below which two panes go one above the other.
+pub const SIDE_BY_SIDE: u16 = 84;
+
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
 

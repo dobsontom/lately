@@ -6,6 +6,8 @@ mod look;
 mod news;
 mod notes;
 mod paths;
+mod report;
+mod runner;
 mod shell;
 mod text;
 mod ui;
@@ -17,44 +19,68 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 
 use config::Config;
 use history::State;
 use look::Look;
 use news::News;
+use runner::Runner;
 
 /// See what changed in the tools you've installed, and whether it matters to you.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Action>,
+
     /// Show only the changes to packages with this in their name.
     name: Option<String>,
 
     /// The config to read, in place of ~/.config/lately/config.toml.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", global = true)]
     config: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Run the update of every tool that has one, and show what they changed.
+    Update,
 }
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("error: {error:#}");
-            ExitCode::FAILURE
+            ExitCode::from(2)
         }
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+/// Returns whether everything it ran passed.
+fn run(cli: Cli) -> Result<bool> {
     let config = Arc::new(load_config(&cli.config.unwrap_or_else(paths::config_file))?);
     let state = Arc::new(State::open(paths::state_dir())?);
-    let warnings = if stdin().is_terminal() && stdout().is_terminal() {
+    let is_interactive = stdin().is_terminal() && stdout().is_terminal();
+    if let Some(Action::Update) = cli.command {
+        let runner = Runner::new(Arc::clone(&config), Arc::clone(&state), is_interactive)?;
+        let news = News::load(config, state);
+        return if is_interactive {
+            ui::App::update(news, runner)
+        } else {
+            Ok(update_plainly(&news, runner))
+        };
+    }
+
+    let warnings = if is_interactive {
         let news = News::load(Arc::clone(&config), Arc::clone(&state));
         let looking = thread::spawn(move || Look::take(&config, &state));
-        ui::App::new(news, cli.name.unwrap_or_default(), looking).run()?
+        ui::App::browse(news, cli.name.unwrap_or_default(), looking)?
     } else {
         let look = Look::take(&config, &state);
         print_changes(&config, &state, cli.name.as_deref())?;
@@ -63,7 +89,24 @@ fn run(cli: Cli) -> Result<()> {
     for warning in warnings {
         eprintln!("warning: {warning}");
     }
-    Ok(())
+    Ok(true)
+}
+
+/// With no terminal to draw on: each step as it ends, and then what they did.
+fn update_plainly(news: &News, mut runner: Runner) -> bool {
+    const FAILURE_LINES: usize = 40;
+    while !runner.is_done() {
+        for i in runner.tick() {
+            let job = &runner.jobs[i];
+            let time = text::duration(job.elapsed());
+            println!("{} {} {time}", report::icon(job.state).content, job.step.name);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!();
+    report::print_lines(&report::run_lines(&runner, news, FAILURE_LINES, usize::MAX));
+    report::print_lines(&[report::verdict(&runner)]);
+    runner.passed()
 }
 
 fn load_config(path: &Path) -> Result<Config> {

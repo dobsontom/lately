@@ -2,8 +2,6 @@
 
 use std::process::{Command, Stdio};
 
-use jiff::ZonedDateTime;
-use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -11,15 +9,13 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{List, ListItem, ListState};
 
-use super::widgets::{Hint, TextPane, pane, row};
+use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, pane, row};
 use crate::history::Change;
 use crate::news::{Loading, News};
 use crate::notes::is_breaking;
 use crate::text;
 
 const LIST_WIDTH: u16 = 44;
-/// Below this the panes go one above the other.
-const SIDE_BY_SIDE: u16 = 84;
 /// How many frames a selection rests before its notes are fetched, so moving
 /// down the list does not fetch everything on the way.
 const REST: usize = 3;
@@ -188,14 +184,13 @@ impl ChangesView {
         spinner: &'static str,
     ) {
         let width = usize::from(area.width).saturating_sub(4);
-        let today = ZonedDateTime::now().date();
         let mut rows: Vec<ListItem> = Vec::new();
         let mut last_day = None;
         for &i in shown {
             let change = &news.changes[i];
-            let day = change.time.to_zoned_datetime(TimeZone::system()).date();
+            let day = text::day(change.time);
             if last_day.replace(day) != Some(day) {
-                rows.push(ListItem::new(text::day(day, today).bold()));
+                rows.push(ListItem::new(text::day_name(day).bold()));
             }
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));

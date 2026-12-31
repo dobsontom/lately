@@ -16,13 +16,14 @@ clap = { version = "4.6.10", features = ["derive"] }
 glob = "0.3.4"
 jiff = { version = "1.1.1", features = ["serde"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
+rustix = { version = "1.1.7", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 ureq = { version = "3.6.1", features = ["platform-verifier"] }
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

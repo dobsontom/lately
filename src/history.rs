@@ -60,6 +60,10 @@ impl State {
         Ok(State { dir })
     }
 
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     /// Compares a tool's versions with the last ones seen, and saves both them
     /// and the differences. A tool seen for the first time has none.
     pub fn record(

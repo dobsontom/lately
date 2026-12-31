@@ -15,23 +15,29 @@ use crate::{paths, shell};
 pub type Versions = BTreeMap<String, String>;
 
 /// Whether this machine has the tool.
-pub fn is_here(tool: &Tool) -> bool {
+fn is_here(tool: &Tool) -> bool {
     tool.versions.as_deref().is_none_or(shell::is_installed)
         && tool.when.as_deref().is_none_or(shell::passes)
 }
 
-/// Every tool's versions at once, leaving out the tools this machine lacks.
+/// Every followed tool's versions at once, leaving out the tools this machine
+/// lacks.
 pub fn read_all(tools: &[Tool]) -> Vec<(&Tool, Result<Versions>)> {
     thread::scope(|scope| {
-        let readers: Vec<_> = tools
-            .iter()
-            .map(|tool| scope.spawn(move || is_here(tool).then(|| (tool, read(tool)))))
-            .collect();
-        readers.into_iter().filter_map(|reader| reader.join().expect("no panic")).collect()
+        let readers: Vec<_> =
+            tools.iter().map(|tool| (tool, scope.spawn(move || read_if_here(tool)))).collect();
+        readers
+            .into_iter()
+            .filter_map(|(tool, reader)| Some((tool, reader.join().expect("no panic")?)))
+            .collect()
     })
 }
 
-pub fn read(tool: &Tool) -> Result<Versions> {
+pub fn read_if_here(tool: &Tool) -> Option<Result<Versions>> {
+    (tool.is_followed() && is_here(tool)).then(|| read(tool))
+}
+
+fn read(tool: &Tool) -> Result<Versions> {
     let mut versions = Versions::new();
     if let Some(command) = &tool.versions {
         versions = parse(&tool.name, &shell::capture(&mut shell::shell(command))?);

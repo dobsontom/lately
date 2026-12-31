@@ -65,7 +65,17 @@ impl News {
             .rev()
             .take(AHEAD)
             .collect();
-        self.queue.extend(unread);
+        // Ahead of older ones still waiting.
+        unread.into_iter().rev().for_each(|i| self.queue.push_front(i));
+    }
+
+    pub fn position(&self, change: &Change) -> Option<usize> {
+        self.changes.iter().rposition(|known| known == change)
+    }
+
+    /// Whether it is still to be known if the change breaks anything.
+    pub fn is_awaited(&self, i: usize) -> bool {
+        self.can_break(i) && matches!(self.notes.get(&i), None | Some(Loading::Waiting))
     }
 
     pub fn is_unread(&self, i: usize) -> bool {

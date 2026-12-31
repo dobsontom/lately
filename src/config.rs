@@ -30,6 +30,14 @@ pub struct Tool {
     /// An address, or a command printing one, that leads to a package's GitHub
     /// repo, with `{name}` for the package.
     pub source: Option<String>,
+    /// A command that updates everything the tool has.
+    pub update: Option<String>,
+    /// The tools whose updates have to be over before this one's starts.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub after: Vec<String>,
+    /// Whether the update is safe to stop half way.
+    #[serde(default = "yes")]
+    pub can_cancel: bool,
     /// Exceptions for single packages.
     #[serde(default)]
     pub package: BTreeMap<String, Package>,
@@ -46,6 +54,11 @@ pub struct Package {
 }
 
 impl Tool {
+    /// Whether there is anything to compare between looks.
+    pub fn is_followed(&self) -> bool {
+        self.versions.is_some() || !self.clones.is_empty()
+    }
+
     pub fn source(&self, package: &str) -> Option<&str> {
         let own = self.package.get(package).and_then(|package| package.source.as_deref());
         own.or(self.source.as_deref())
@@ -70,11 +83,36 @@ impl Config {
     pub fn parse(text: &str) -> Result<Config> {
         let config: Config = toml::from_str(text)?;
         for tool in &config.tools {
-            if tool.versions.is_none() && tool.clones.is_empty() {
-                bail!("[{}] needs `versions` or `clones`", tool.name);
+            let is_plain = |c: char| c.is_alphanumeric() || "-_. ".contains(c);
+            if !tool.name.chars().all(is_plain) {
+                bail!("[{}] has to be letters, numbers, dashes, or dots", tool.name);
+            }
+            if !tool.is_followed() && tool.update.is_none() {
+                bail!("[{}] needs `versions`, `clones`, or `update`", tool.name);
+            }
+            if let Some(unknown) = tool.after.iter().find(|name| config.tool(name).is_none()) {
+                bail!("[{}] runs after `{unknown}`, which is not in the config", tool.name);
             }
         }
+        config.check_order()?;
         Ok(config)
+    }
+
+    /// Fails where tools wait for each other, since none would ever start.
+    fn check_order(&self) -> Result<()> {
+        let mut waiting: Vec<&Tool> = self.tools.iter().collect();
+        loop {
+            let names: Vec<&str> = waiting.iter().map(|tool| tool.name.as_str()).collect();
+            let waits = |tool: &&Tool| tool.after.iter().any(|name| names.contains(&name.as_str()));
+            let still: Vec<&Tool> = waiting.iter().copied().filter(waits).collect();
+            if still.is_empty() {
+                return Ok(());
+            }
+            if still.len() == waiting.len() {
+                bail!("these run after each other: {}", names.join(", "));
+            }
+            waiting = still;
+        }
     }
 }
 
@@ -101,6 +139,10 @@ impl<'de> Deserialize<'de> for Config {
 
         deserializer.deserialize_map(Tables)
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
@@ -138,6 +180,6 @@ mod tests {
         let error = Config::parse("[brew]\nversion = 'brew list'").unwrap_err().to_string();
         assert!(error.contains("line 2") && error.contains("unknown field `version`"), "{error}");
         let error = Config::parse("[brew]").unwrap_err().to_string();
-        assert_eq!(error, "[brew] needs `versions` or `clones`");
+        assert_eq!(error, "[brew] needs `versions`, `clones`, or `update`");
     }
 }
