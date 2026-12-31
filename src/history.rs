@@ -55,7 +55,7 @@ impl Store {
     }
 
     pub fn record(&self, tool: &Tool, now: &Versions) -> Result<()> {
-        let lock = File::create(self.dir.join("lock"))?;
+        let lock = File::create(self.dir.join("state.lock"))?;
         lock.lock()?;
         let mut installed = self.installed()?;
         let before = installed.insert(tool.name.clone(), now.clone());

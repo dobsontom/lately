@@ -106,7 +106,7 @@ impl Runner {
         let job = move |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
-            let log = store.path("logs").join(format!("{}.log", tool.name));
+            let log = store.path("logs").join(format!("{}.log", tool.name.replace(' ', "-")));
             let mut job = Job::new(tool, command, log);
             let follows =
                 |other: &&Tool| other.update.is_none() && other.after.contains(&tool.name);
