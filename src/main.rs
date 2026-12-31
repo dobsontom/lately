@@ -1,6 +1,7 @@
 //! See what changed in the tools you've installed, and whether it matters to you.
 
 mod config;
+mod explain;
 mod history;
 mod look;
 mod news;

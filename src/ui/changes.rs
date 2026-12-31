@@ -70,7 +70,7 @@ impl ChangesView {
     }
 
     /// Returns something to tell the user, if there is anything to.
-    pub fn press(&mut self, key: KeyEvent, news: &News) -> Option<String> {
+    pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Option<String> {
         if self.is_typing {
             self.notes.reset();
             match key.code {
@@ -92,6 +92,7 @@ impl ChangesView {
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
             KeyCode::Char('/') => self.is_typing = true,
             KeyCode::Char('o') => return self.open_in_browser(news).err(),
+            KeyCode::Char('e') => return self.explain(news).err(),
             _ => {}
         }
         None
@@ -110,6 +111,22 @@ impl ChangesView {
         if let Some(&change) = shown.get(at.saturating_add_signed(by)) {
             self.select(change);
         }
+    }
+
+    fn explain(&mut self, news: &mut News) -> Result<(), String> {
+        if !news.can_explain() {
+            return Err("set `explain` in the config to ask what affects yours".into());
+        }
+        let selected = self.selected(&self.shown(news));
+        let has_notes = |i: &usize| {
+            news.changes[*i].new.is_some() && !matches!(news.notes(*i), Some(Loading::Failed(_)))
+        };
+        let i = selected.filter(has_notes).ok_or("there are no release notes to explain")?;
+        if !matches!(news.explanation(i), Some(Loading::Waiting)) {
+            news.explain(i);
+        }
+        self.notes.reset();
+        Ok(())
     }
 
     fn open_in_browser(&self, news: &News) -> Result<(), String> {
@@ -134,8 +151,11 @@ impl ChangesView {
         if news.changes.is_empty() {
             return hints;
         }
-        let selected = self.selected(&self.shown(news)).and_then(|i| news.notes(i));
-        if matches!(selected, Some(Loading::Ready(_))) {
+        let selected = self.selected(&self.shown(news));
+        if let Some(i) = selected.filter(|&i| matches!(news.notes(i), Some(Loading::Ready(_)))) {
+            if news.can_explain() && news.explanation(i).is_none() {
+                hints.push(("e", "ask what affects my config"));
+            }
             hints.push(("o", "open in browser"));
         }
         if !self.filter.is_empty() {
@@ -164,12 +184,13 @@ impl ChangesView {
             return self.notes.draw(frame, right, "notes", vec![nothing.into()], false);
         };
         let change = &news.changes[i];
-        let lines = match news.notes(i) {
+        let mut lines = explanation_lines(news.explanation(i), spinner);
+        lines.extend(match news.notes(i) {
             _ if change.new.is_none() => vec!["removed, so there is nothing to read".dim().into()],
             Some(Loading::Ready(notes)) => notes_lines(&notes.text),
             Some(Loading::Failed(error)) => vec![error.clone().dim().into()],
             Some(Loading::Waiting) | None => vec!["fetching…".dim().into()],
-        };
+        });
         let title = format!("{} {} · {}", change.name, change.versions(), change.tool);
         self.notes.draw(frame, right, &title, lines, false);
     }
@@ -196,6 +217,8 @@ impl ChangesView {
                 self.list.select(Some(rows.len()));
             }
             let icon = match news.notes(i) {
+                _ if matches!(news.explanation(i), Some(Loading::Waiting)) => spinner.magenta(),
+                _ if matches!(news.explanation(i), Some(Loading::Ready(_))) => "✦".magenta(),
                 Some(Loading::Waiting) => spinner.cyan(),
                 _ if news.is_breaking(i) => "!".yellow().bold(),
                 _ if news.is_unread(i) => "•".cyan(),
@@ -219,6 +242,24 @@ impl ChangesView {
             .scroll_padding(1);
         frame.render_stateful_widget(list, area, &mut self.list);
     }
+}
+
+fn explanation_lines(
+    explanation: Option<&Loading<String>>,
+    spinner: &'static str,
+) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line> = match explanation {
+        None => return Vec::new(),
+        Some(Loading::Waiting) => {
+            vec![format!("{spinner} reading these beside your config").magenta().into()]
+        }
+        Some(Loading::Failed(error)) => vec![error.clone().red().into()],
+        Some(Loading::Ready(text)) => std::iter::once("For your config".magenta().bold().into())
+            .chain(text.lines().map(|line| line.to_string().into()))
+            .collect(),
+    };
+    lines.extend([Line::default(), "Release notes".dim().into()]);
+    lines
 }
 
 /// Release notes with their headings and breaking changes picked out.
@@ -292,7 +333,7 @@ mod tests {
         let mut view = ChangesView::new(String::new());
         assert!(drawn(&mut view, &news).contains(" jq 1.8.1 → 1.8.2 · brew "));
 
-        view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &news);
+        view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut news);
         install("1.8.2", "10.4.0");
         news.reload();
         let screen = drawn(&mut view, &news);

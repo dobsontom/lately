@@ -28,6 +28,11 @@ pub struct Settings {
     /// Warnings with any of these in them are left in the log.
     #[serde(default, deserialize_with = "one_or_many")]
     pub hide: Vec<String>,
+    /// A command that answers a prompt, such as a language model's own.
+    pub explain: Option<String>,
+    /// Folders of the user's config, in git repos, for `explain` to read.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub config: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +71,8 @@ pub struct Package {
     /// The file in its repo to read for release notes, with `{version}` for the
     /// new version.
     pub changelog: Option<String>,
+    /// What the user's config calls it, where that is not its name.
+    pub config_name: Option<String>,
 }
 
 impl Tool {
@@ -81,6 +88,10 @@ impl Tool {
 
     pub fn changelog(&self, package: &str) -> Option<&str> {
         self.package.get(package)?.changelog.as_deref()
+    }
+
+    pub fn config_name(&self, package: &str) -> Option<&str> {
+        self.package.get(package)?.config_name.as_deref()
     }
 }
 

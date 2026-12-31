@@ -46,6 +46,7 @@ const HELP: &[Hint] = &[
     ("^d ^u", "scroll by half a page"),
     ("g G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),
+    ("e", "ask what in them affects your config"),
     ("/", "filter the changes by name or tool"),
     ("esc", "go back, or clear the filter"),
     ("q", "quit"),
@@ -207,7 +208,7 @@ impl App {
     fn press(&mut self, key: KeyEvent) {
         self.message.clear();
         if self.changes.is_typing && !is_ctrl_c(key) {
-            self.changes.press(key, &self.news);
+            self.changes.press(key, &mut self.news);
             return;
         }
         if is_ctrl_c(key) || key.code == KeyCode::Char('q') {
@@ -230,7 +231,7 @@ impl App {
             }
             (KeyCode::Esc, View::Changes) => self.changes.clear_filter(),
             (_, View::Changes) => {
-                self.message = self.changes.press(key, &self.news).unwrap_or_default();
+                self.message = self.changes.press(key, &mut self.news).unwrap_or_default();
             }
             (_, View::Run) => {
                 let Some(run) = &mut self.run else { return };

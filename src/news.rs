@@ -1,4 +1,5 @@
-//! Every change seen, with its release notes fetched in the background.
+//! Every change seen, with its release notes, and what they mean for the user's
+//! config, fetched in the background.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 
 use crate::config::Config;
+use crate::explain::explain;
 use crate::history::{Change, State};
 use crate::notes::{self, Notes};
 
@@ -24,6 +26,20 @@ pub enum Loading<T> {
     Failed(String),
 }
 
+enum Message {
+    Notes(usize, Result<Notes>),
+    Explanation(usize, Result<String>),
+}
+
+impl<T> From<Result<T>> for Loading<T> {
+    fn from(result: Result<T>) -> Loading<T> {
+        match result {
+            Ok(value) => Loading::Ready(value),
+            Err(error) => Loading::Failed(format!("{error:#}")),
+        }
+    }
+}
+
 pub struct News {
     config: Arc<Config>,
     state: Arc<State>,
@@ -34,8 +50,11 @@ pub struct News {
     notes: BTreeMap<usize, Loading<Notes>>,
     queue: VecDeque<usize>,
     fetching: usize,
-    sender: Sender<(usize, Result<Notes>)>,
-    receiver: Receiver<(usize, Result<Notes>)>,
+    explanations: BTreeMap<usize, Loading<String>>,
+    /// Asked for, but still without the notes to explain.
+    unexplained: Vec<usize>,
+    sender: Sender<Message>,
+    receiver: Receiver<Message>,
 }
 
 impl News {
@@ -49,6 +68,8 @@ impl News {
             notes: BTreeMap::new(),
             queue: VecDeque::new(),
             fetching: 0,
+            explanations: BTreeMap::new(),
+            unexplained: Vec::new(),
             sender,
             receiver,
         };
@@ -108,13 +129,19 @@ impl News {
 
     /// Takes in what has arrived and starts on more, the open change's first.
     pub fn tick(&mut self, open: Option<usize>) {
-        while let Ok((i, result)) = self.receiver.try_recv() {
-            self.fetching -= 1;
-            let loaded = match result {
-                Ok(notes) => Loading::Ready(notes),
-                Err(error) => Loading::Failed(format!("{error:#}")),
-            };
-            self.notes.insert(i, loaded);
+        while let Ok(message) = self.receiver.try_recv() {
+            match message {
+                Message::Notes(i, result) => {
+                    self.fetching -= 1;
+                    self.notes.insert(i, result.into());
+                }
+                Message::Explanation(i, result) => {
+                    self.explanations.insert(i, result.into());
+                }
+            }
+        }
+        for i in std::mem::take(&mut self.unexplained) {
+            self.explain(i);
         }
         if let Some(i) = open.filter(|i| !self.notes.contains_key(i)) {
             self.fetch(i);
@@ -139,7 +166,34 @@ impl News {
                 .tool(&change.tool)
                 .with_context(|| format!("[{}] is no longer in the config", change.tool))
                 .and_then(|tool| notes::cached(tool, &change));
-            let _ = sender.send((i, notes));
+            let _ = sender.send(Message::Notes(i, notes));
+        });
+    }
+
+    pub fn can_explain(&self) -> bool {
+        self.config.settings.explain.is_some()
+    }
+
+    /// None until it is asked for.
+    pub fn explanation(&self, i: usize) -> Option<&Loading<String>> {
+        self.explanations.get(&i)
+    }
+
+    /// Asks what a change means for the user's config, once its notes are here.
+    pub fn explain(&mut self, i: usize) {
+        let notes = match self.notes.get(&i) {
+            Some(Loading::Ready(notes)) => notes.clone(),
+            Some(Loading::Failed(_)) => return drop(self.explanations.remove(&i)),
+            Some(Loading::Waiting) | None => {
+                self.explanations.insert(i, Loading::Waiting);
+                return self.unexplained.push(i);
+            }
+        };
+        self.explanations.insert(i, Loading::Waiting);
+        let (config, change) = (Arc::clone(&self.config), self.changes[i].clone());
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let _ = sender.send(Message::Explanation(i, explain(&config, &change, &notes)));
         });
     }
 
