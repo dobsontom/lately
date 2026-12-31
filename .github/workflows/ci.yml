@@ -45,6 +45,17 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  format:
+    name: Check the format of everything but Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Format
+        run: npx --yes oxfmt --check
+
   minimum-rust:
     name: Build on the oldest supported Rust
     runs-on: ubuntu-latest
