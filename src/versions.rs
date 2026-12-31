@@ -83,7 +83,11 @@ fn is_version(word: &str) -> bool {
 }
 
 pub fn short(version: &str) -> &str {
-    if version.len() >= 40 && is_commit(version) { &version[..7] } else { version }
+    match version.strip_prefix('v') {
+        Some(number) if number.starts_with(|c: char| c.is_ascii_digit()) => number,
+        _ if version.len() >= 40 && is_commit(version) => &version[..7],
+        _ => version,
+    }
 }
 
 fn is_commit(version: &str) -> bool {
