@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use anstream::adapter::strip_str;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -12,31 +13,7 @@ pub fn clean_line(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let text = text.trim_end_matches('\r');
     let text = text.rsplit('\r').next().unwrap_or_default();
-    let mut clean = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' => match chars.next() {
-                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
-                Some(']') => {
-                    while let Some(c) = chars.next() {
-                        if c == '\x07' {
-                            break;
-                        }
-                        if c == '\x1b' {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\t' => clean.push_str("    "),
-            c if c.is_control() => {}
-            c => clean.push(c),
-        }
-    }
-    clean
+    strip_str(text).to_string().replace('\t', "    ")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +90,10 @@ mod tests {
     #[test]
     fn a_line_reads_as_the_terminal_would_leave_it() {
         assert_eq!(clean_line(b"\x1b[32m\xe2\x9c\x93\x1b[0m linked\r"), "✓ linked");
+        assert_eq!(
+            clean_line(b"\x1b[1mbold\x1b(B\x1b[m, as tput ends it"),
+            "bold, as tput ends it"
+        );
         assert_eq!(clean_line(b"10%\r50%\r100%"), "100%");
         assert_eq!(clean_line(b"\x1b]8;;https://a.b\x1b\\link\x1b]8;;\x07 end"), "link end");
     }
