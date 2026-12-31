@@ -10,7 +10,7 @@ use ratatui::widgets::{ListState, Paragraph};
 use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
-use crate::runner::{Runner, State};
+use crate::runner::{Job, Runner, State};
 use crate::text::{duration, notice};
 
 const LIST_WIDTH: u16 = 32;
@@ -105,13 +105,13 @@ impl RunView {
     pub fn hints(&self, news: &News) -> Vec<Hint> {
         let mut hints = Vec::new();
         let job = self.selected_job().map(|i| &self.runner.jobs[i]);
-        let is_new = job.map_or(!self.runner.has_run(), |job| job.state == State::Idle);
+        let is_new = |job: &Job| job.state == State::Idle;
         match job {
-            None if self.can_run() && is_new => hints.push(("r", "update everything")),
-            Some(_) if self.can_run() && is_new => hints.push(("r", "run this step")),
-            _ if self.can_run() => hints.push(("r", "run again")),
             Some(job) if job.can_cancel() => hints.push(("x", "cancel")),
-            _ => {}
+            _ if !self.can_run() => {}
+            None if self.runner.jobs.iter().any(is_new) => hints.push(("r", "update all")),
+            Some(job) if is_new(job) => hints.push(("r", "run this step")),
+            _ => hints.push(("r", "run again")),
         }
         let unfinished = |state| matches!(state, State::Failed | State::Cancelled);
         if self.runner.jobs.iter().any(|job| unfinished(job.state)) {
@@ -154,9 +154,10 @@ impl RunView {
         };
         let log: Vec<Line> = log.map(coloured).collect();
         if log.is_empty() {
-            let nothing = || vec![self.nothing_logged(i).into()];
-            let lines = if changes.is_empty() { nothing() } else { changes };
-            return self.text.draw(frame, right, &title, lines, false);
+            if changes.is_empty() {
+                changes.push(self.nothing_logged(i).into());
+            }
+            return self.text.draw(frame, right, &title, changes, false);
         }
         if !changes.is_empty() {
             let height = u16::try_from(changes.len() + 2).unwrap_or(u16::MAX);

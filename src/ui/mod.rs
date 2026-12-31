@@ -76,7 +76,7 @@ enum Quit {
 pub struct App {
     news: News,
     changes: ChangesView,
-    run: Option<RunView>,
+    run: RunView,
     view: View,
     has_read: bool,
     /// Whether a key has been pressed. Until then, an update with nothing to read
@@ -94,7 +94,7 @@ impl App {
             view: if runner.is_done() { View::Changes } else { View::Run },
             has_read: false,
             changes: ChangesView::new(filter),
-            run: (!runner.jobs.is_empty()).then(|| RunView::new(runner)),
+            run: RunView::new(runner),
             is_used: false,
             prompt: Prompt::None,
             quit: Quit::No,
@@ -107,24 +107,25 @@ impl App {
         if self.has_read {
             self.news.mark_read()?;
         }
-        let Some(runner) = self.update() else {
+        let runner = &self.run.runner;
+        if runner.has_run() {
+            report::print(runner, &self.news, FAILURE_LINES);
+        } else {
             report::print_warnings(&self.news);
-            return Ok(true);
-        };
-        report::print(runner, &self.news, FAILURE_LINES);
+        }
         Ok(runner.passed())
     }
 
-    /// Once any of it has been run.
-    fn update(&self) -> Option<&Runner> {
-        self.run.as_ref().map(|run| &run.runner).filter(|runner| runner.has_run())
+    fn has_updates(&self) -> bool {
+        !self.run.runner.jobs.is_empty()
     }
 
     fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         loop {
             self.tick();
-            let is_over = self.run.as_ref().is_none_or(|run| run.runner.is_done());
-            let is_quiet = self.run.as_ref().is_some_and(|run| report::all_quiet(&run.runner));
+            let runner = &self.run.runner;
+            let is_over = runner.is_done();
+            let is_quiet = runner.has_run() && report::all_quiet(runner);
             if is_over && self.prompt == Prompt::Quit {
                 self.prompt = Prompt::None;
             }
@@ -152,9 +153,7 @@ impl App {
             self.has_read |= self.changes.filter.is_empty();
         }
         self.news.tick();
-        if let Some(run) = &mut self.run {
-            run.runner.tick(&mut self.news);
-        }
+        self.run.runner.tick(&mut self.news);
     }
 
     // === Keys ===
@@ -181,43 +180,43 @@ impl App {
 
     /// An error is for the user to read.
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
-        match (key.code, self.run.as_mut().filter(|_| self.view == View::Run)) {
+        match (key.code, self.view) {
             (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
-            (KeyCode::Tab | KeyCode::BackTab, Some(_)) => self.show(View::Changes),
-            (KeyCode::Enter, Some(run)) => {
-                let change = run.change_to_open(&self.news).ok_or("nothing has changed here")?;
+            (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
+            (KeyCode::Enter, View::Run) => {
+                let change = self.run.change_to_open(&self.news);
+                let change = change.ok_or("nothing has changed here")?;
                 self.changes.filter.clear();
                 self.changes.selected = Some(change);
                 self.show(View::Changes);
             }
-            (KeyCode::Char('r' | 'R'), Some(_)) if self.quit == Quit::Stopping => {
+            (KeyCode::Char('r' | 'R'), View::Run) if self.quit == Quit::Stopping => {
                 return Err("stopping, so nothing more is started".into());
             }
-            (_, Some(run)) => return run.press(key),
-            (KeyCode::Tab | KeyCode::BackTab, None) => self.show(View::Run),
-            (KeyCode::Esc, None) if self.changes.filter.is_empty() => self.show(View::Run),
-            (KeyCode::Esc, None) => self.changes.filter.clear(),
-            (KeyCode::Char('/'), None) => self.prompt = Prompt::Filter,
-            (_, None) => return self.changes.press(key, &mut self.news),
+            (_, View::Run) => return self.run.press(key),
+            (KeyCode::Tab | KeyCode::BackTab, View::Changes) => self.show(View::Run),
+            (KeyCode::Esc, View::Changes) if self.changes.filter.is_empty() => self.show(View::Run),
+            (KeyCode::Esc, View::Changes) => self.changes.filter.clear(),
+            (KeyCode::Char('/'), View::Changes) => self.prompt = Prompt::Filter,
+            (_, View::Changes) => return self.changes.press(key, &mut self.news),
         }
         Ok(())
     }
 
     fn show(&mut self, view: View) {
-        if self.run.is_some() {
+        if self.has_updates() {
             self.view = view;
         }
     }
 
     fn ask_to_quit(&mut self, is_asked: bool) {
-        let runner = self.run.as_mut().map(|run| &mut run.runner);
-        match runner.filter(|runner| !runner.is_done()) {
-            Some(runner) if is_asked => {
-                runner.cancel_all();
-                self.quit = Quit::Stopping;
-            }
-            Some(_) if self.quit == Quit::No => self.prompt = Prompt::Quit,
-            _ => self.quit = Quit::Now,
+        if self.run.runner.is_done() || self.quit == Quit::Stopping {
+            self.quit = Quit::Now;
+        } else if is_asked {
+            self.run.runner.cancel_all();
+            self.quit = Quit::Stopping;
+        } else {
+            self.prompt = Prompt::Quit;
         }
     }
 
@@ -230,47 +229,47 @@ impl App {
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
                 .areas(area);
         frame.render_widget(self.header(), header);
-        if self.run.is_some() {
+        if self.has_updates() {
             frame.render_widget(self.tabs().right_aligned(), header);
         }
-        match (&mut self.run, self.view) {
+        match self.view {
             _ if self.prompt == Prompt::Help => self.draw_help(frame, body),
-            (Some(run), View::Run) => run.draw(frame, body, &self.news),
-            _ if self.news.items.is_empty() => self.draw_welcome(frame, body),
-            _ => self.changes.draw(frame, body, &self.news),
+            View::Run => self.run.draw(frame, body, &self.news),
+            View::Changes if self.news.items.is_empty() => self.draw_welcome(frame, body),
+            View::Changes => self.changes.draw(frame, body, &self.news),
         }
         frame.render_widget(self.footer(usize::from(footer.width)), footer);
     }
 
     fn height(&self, width: u16) -> u16 {
         let most = self.news.config.settings.height.unwrap_or(50);
-        let lines = match (&self.run, self.view) {
+        let lines = match self.view {
             _ if self.prompt == Prompt::Help => self.keys().count(),
-            (Some(run), View::Run) => run.height(&self.news, width),
-            _ => return most,
+            View::Run => self.run.height(&self.news, width),
+            View::Changes => return most,
         };
         u16::try_from(lines + 4).unwrap_or(u16::MAX).min(most)
     }
 
     fn header(&self) -> Line<'static> {
         let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
-        let doing = match &self.run {
-            Some(run) if !run.runner.is_done() => {
-                spans.extend(run.progress());
-                return Line::from(spans);
-            }
-            _ if self.news.is_looking() => Some("looking at what is installed"),
-            _ if self.news.checking().next().is_some() => Some("reading release notes"),
-            _ => None,
-        };
-        let update = self.update();
-        if let Some(runner) = update {
+        let runner = &self.run.runner;
+        if !runner.is_done() {
+            spans.extend(self.run.progress());
+            return Line::from(spans);
+        }
+        if runner.has_run() {
             spans.extend(report::verdict(runner, &self.news).spans);
             spans.push("  ".into());
         }
+        let doing = match () {
+            () if self.news.is_looking() => Some("looking at what is installed"),
+            () if self.news.checking().next().is_some() => Some("reading release notes"),
+            () => None,
+        };
         if let Some(doing) = doing {
             spans.extend([format!("{} ", spinner()).cyan(), doing.dim()]);
-        } else if update.is_none() && !self.news.unread().is_empty() {
+        } else if !runner.has_run() && !self.news.unread().is_empty() {
             spans.push(format!("{} unread", self.news.unread().len()).dim());
         }
         Line::from(spans)
@@ -299,7 +298,7 @@ impl App {
     }
 
     fn keys(&self) -> impl Iterator<Item = &'static Hint> {
-        let run = if self.run.is_some() { RUN_HELP } else { &[] };
+        let run = if self.has_updates() { RUN_HELP } else { &[] };
         run.iter().chain(HELP)
     }
 
@@ -324,19 +323,18 @@ impl App {
             }
         }
         if self.quit == Quit::Stopping {
-            let jobs = self.run.iter().flat_map(|run| &run.runner.jobs);
-            let running = jobs.filter(|job| job.state == State::Running);
+            let running = self.run.runner.jobs.iter().filter(|job| job.state == State::Running);
             let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>().join(", ");
             return format!(" stopping {names}: q again leaves it running").yellow().into();
         }
-        let mut hints = match (&self.run, self.view) {
-            (Some(run), View::Run) => run.hints(&self.news),
-            _ => self.changes.hints(&self.news),
+        let mut hints = match self.view {
+            View::Run => self.run.hints(&self.news),
+            View::Changes => self.changes.hints(&self.news),
         };
-        if self.run.is_some() {
+        if self.has_updates() {
             let other = match self.view {
                 View::Run => "all changes",
-                View::Changes if self.update().is_some() => "back to the update",
+                View::Changes if self.run.runner.has_run() => "back to the update",
                 View::Changes => "update",
             };
             hints.push(("tab", other));
