@@ -14,15 +14,16 @@ mod text;
 mod ui;
 mod versions;
 
-use std::io::{IsTerminal, stdin, stdout};
+use std::env;
+use std::fs::{self, File};
+use std::io::{ErrorKind, IsTerminal, Write, stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, fs};
 
 use anstream::{eprintln, println};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use config::Config;
@@ -64,12 +65,19 @@ fn main() -> ExitCode {
 
 /// Returns whether everything it ran passed.
 fn run(cli: Cli) -> Result<bool> {
-    let config = load_config(&cli.config.unwrap_or_else(paths::config_file))?;
+    let is_update = matches!(cli.command, Some(Action::Update));
+    let path = cli.config.clone().unwrap_or_else(paths::config_file);
+    if cli.config.is_none() && write_starter(&path)? {
+        eprintln!("wrote {} to start from", path.display());
+        if is_update {
+            bail!("read it through before running the updates in it");
+        }
+    }
+    let config = load_config(&path)?;
     // Leaked, since threads that nothing waits for use both until the end.
     let config: &Config = Box::leak(Box::new(config));
     let store: &Store = Box::leak(Box::new(Store::open(paths::state_dir())?));
     let is_interactive = stdin().is_terminal() && stdout().is_terminal();
-    let is_update = matches!(cli.command, Some(Action::Update));
     if !is_update && !is_interactive {
         return print_changes(News::load(config, store), cli.name.as_deref()).map(|()| true);
     }
@@ -84,11 +92,23 @@ fn run(cli: Cli) -> Result<bool> {
     Ok(update_plainly(news, runner))
 }
 
+/// Writes the example config where there is none, and returns whether it did.
+fn write_starter(path: &Path) -> Result<bool> {
+    let write = || {
+        fs::create_dir_all(path.parent().unwrap_or(path))?;
+        File::create_new(path)?.write_all(include_bytes!("../config.example.toml"))
+    };
+    match write() {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        result => {
+            result.map(|()| true).with_context(|| format!("could not write {}", path.display()))
+        }
+    }
+}
+
 fn load_config(path: &Path) -> Result<Config> {
-    let text = fs::read_to_string(path).with_context(|| {
-        let help = concat!(env!("CARGO_PKG_REPOSITORY"), "#configuration");
-        format!("could not read {} ({help} has one to start from)", path.display())
-    })?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     let config = Config::parse(&text).with_context(|| format!("in {}", path.display()))?;
     // Its commands run from its own folder, so they can name scripts beside it,
     // and never pick up settings from wherever this was started.
