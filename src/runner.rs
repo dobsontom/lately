@@ -127,7 +127,10 @@ impl Runner {
         fs::create_dir_all(&logs)
             .with_context(|| format!("could not create {}", logs.display()))?;
         let steps = config.tools.iter().filter_map(step).chain(check(&config));
-        let jobs = steps.map(|step| Job::new(step, &logs)).collect();
+        let jobs: Vec<Job> = steps.map(|step| Job::new(step, &logs)).collect();
+        if jobs.is_empty() {
+            bail!("nothing in the config has an `update` that can run here");
+        }
         let looking = config.tools.iter().map(|tool| {
             let name = tool.name.clone();
             let (config, saved) = (Arc::clone(&config), Arc::clone(&saved));
