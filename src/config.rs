@@ -212,4 +212,23 @@ mod tests {
         let error = Config::parse("[brew]").unwrap_err().to_string();
         assert_eq!(error, "[brew] needs `versions`, `clones`, or `update`");
     }
+
+    #[test]
+    fn an_update_that_could_never_start_is_refused() {
+        let error = |text| Config::parse(text).unwrap_err().to_string();
+        let circle = "[a]\nupdate = 'true'\n[b]\nafter = 'c'\nupdate = 'true'\n\
+                      [c]\nafter = ['a', 'b']\nupdate = 'true'";
+        assert_eq!(error(circle), "these run after each other: b, c");
+        let typo = "[brew]\nupdate = 'true'\n[uv]\nafter = 'brwe'\nupdate = 'true'";
+        assert_eq!(error(typo), "[uv] runs after `brwe`, which is not in the config");
+    }
+
+    #[test]
+    fn the_example_config_is_valid() {
+        let example = include_str!("../config.example.toml");
+        assert!(Config::parse(example).unwrap().tool("brew").is_some());
+        let commented = example.split_once("# [settings]").unwrap().1.replace("# ", "");
+        let settings = Config::parse(&format!("[settings]{commented}")).unwrap().settings;
+        assert!(settings.explain.is_some());
+    }
 }

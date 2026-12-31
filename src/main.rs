@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use config::Config;
@@ -120,6 +120,13 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
 }
 
 fn load_config(path: &Path) -> Result<Config> {
+    if !path.exists() {
+        bail!(
+            "there is no config at {} yet: {}#configuration has one to start from",
+            path.display(),
+            env!("CARGO_PKG_REPOSITORY")
+        );
+    }
     let config = Config::load(path)?;
     // Its commands run from its own folder, so they can name scripts beside it,
     // and never pick up settings from wherever this was started.

@@ -1,0 +1,39 @@
+# A table for each tool to follow. Keep the ones you use, and add your own.
+# Any that a machine doesn't have are skipped, so one file can serve several.
+
+[brew]
+versions = "brew list --versions $(brew leaves --installed-on-request)"
+source = "brew info --json=v2 {name}"
+update = "brew update && brew upgrade"
+can_cancel = false
+package.git.changelog = "Documentation/RelNotes/{version}.adoc"
+package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
+
+[cargo]
+versions = "cargo install --list"
+source = "https://crates.io/api/v1/crates/{name}"
+
+[npm]
+versions = "npm ls --global --depth=0"
+source = "https://registry.npmjs.org/{name}/latest"
+update = "npm update --global"
+
+[uv]
+versions = "uv tool list"
+source = "https://pypi.org/pypi/{name}/json"
+update = "uv tool upgrade --all"
+
+[gh-extensions]
+versions = "gh extension list | cut -f 2,3"
+source = "https://github.com/{name}"
+update = "gh extension upgrade --all"
+
+[tmux-plugins]
+clones = "~/.tmux/plugins/*"
+update = "~/.tmux/plugins/tpm/bin/update_plugins all"
+
+# [settings]
+# check = "nvim --headless +qa"
+# hide = "a warning you already know about"
+# explain = "claude --print"
+# config = "~/dotfiles"
