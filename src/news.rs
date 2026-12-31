@@ -157,9 +157,9 @@ impl News {
         self.unread().rev().filter(|&i| self.items[i].can_break()).take(AHEAD)
     }
 
-    /// Whether the check of what is unread, from one place on, is still going.
-    pub fn is_checking(&self, from: usize) -> bool {
-        self.ahead().any(|i| i >= from && self.items[i].notes.get().is_none())
+    /// Those whose notes are not here yet.
+    pub fn checking(&self) -> impl Iterator<Item = usize> {
+        self.ahead().filter(|&i| self.items[i].notes.get().is_none())
     }
 
     /// Takes in what has arrived, and starts on more.

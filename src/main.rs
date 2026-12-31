@@ -86,7 +86,6 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
     const TICK: Duration = Duration::from_millis(20);
     /// How long to wait to hear whether anything it brought breaks.
     const NOTES_WAIT: Duration = Duration::from_secs(5);
-    let before = news.items.len();
     let mut left: Vec<usize> = (0..runner.jobs.len()).collect();
     while !left.is_empty() {
         news.tick();
@@ -100,7 +99,8 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         thread::sleep(TICK);
     }
     let done = Instant::now();
-    while news.is_checking(before) && done.elapsed() < NOTES_WAIT {
+    let own: Vec<usize> = runner.jobs.iter().flat_map(|job| job.changes(&news)).collect();
+    while news.checking().any(|i| own.contains(&i)) && done.elapsed() < NOTES_WAIT {
         news.tick();
         thread::sleep(TICK);
     }

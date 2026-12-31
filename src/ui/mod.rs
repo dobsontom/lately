@@ -254,7 +254,7 @@ impl App {
                 return Line::from(spans);
             }
             _ if self.news.is_looking() => Some("looking at what is installed"),
-            _ if self.news.is_checking(0) => Some("reading release notes"),
+            _ if self.news.checking().next().is_some() => Some("reading release notes"),
             _ => None,
         };
         if let Some(run) = &self.run {
