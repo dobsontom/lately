@@ -11,10 +11,10 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
 
+use super::markdown;
 use super::widgets::{Hint, TextPane, list, row, spinner, split};
 use crate::history::{Change, short};
 use crate::news::{Item, News};
-use crate::notes::is_breaking;
 use crate::text;
 
 const LIST_WIDTH: u16 = 44;
@@ -35,6 +35,9 @@ pub struct ChangesView {
     moved: Option<Instant>,
     list: ListState,
     notes: TextPane,
+    /// The last notes shown, by their change and width, since laying out long ones
+    /// takes a few milliseconds.
+    laid_out: Option<(usize, usize, Vec<Line<'static>>)>,
     pub filter: String,
 }
 
@@ -175,9 +178,15 @@ impl ChangesView {
             return self.notes.draw(frame, right, "notes", vec![nothing.into()], false);
         };
         let item = &news.items[i];
-        let mut lines = explanation_lines(item);
+        let width = usize::from(right.width).saturating_sub(4);
+        let mut lines = explanation_lines(item, width);
         lines.extend(match item.notes.get() {
-            Some(Ok(notes)) => notes_lines(&notes.text),
+            Some(Ok(notes)) => {
+                let kept = self.laid_out.take_if(|(of, at, _)| (*of, *at) == (i, width));
+                let laid_out =
+                    kept.unwrap_or_else(|| (i, width, markdown::lines(&notes.text, width)));
+                self.laid_out.insert(laid_out).2.clone()
+            }
             Some(Err(error)) => error.lines().map(|line| line.to_string().dim().into()).collect(),
             None => vec!["fetching…".dim().into()],
         });
@@ -237,51 +246,28 @@ impl ChangesView {
     }
 }
 
-fn explanation_lines(item: &Item) -> Vec<Line<'static>> {
-    let mut lines: Vec<Line> = match item.explanation.get() {
+fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
+    let bar = "▎ ".magenta();
+    let inner = width.saturating_sub(bar.width());
+    let answer: Vec<Line> = match item.explanation.get() {
         None if item.explanation.is_waiting() => {
             vec![format!("{} reading these beside your config", spinner()).magenta().into()]
         }
         None => return Vec::new(),
-        Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
-        Some(Ok(text)) => std::iter::once("For your config".magenta().bold().into())
-            .chain(text.lines().map(|line| line.to_string().into()))
-            .collect(),
-    };
-    lines.extend([Line::default(), "Release notes".dim().into()]);
-    lines
-}
-
-/// Release notes with their headings and breaking changes picked out.
-fn notes_lines(text: &str) -> Vec<Line<'static>> {
-    text.lines()
-        .map(|raw| {
-            let line = without_addresses(raw);
-            let words = line.trim_start_matches('#').strip_prefix(' ');
-            match words.filter(|_| line.starts_with('#')) {
-                heading if is_breaking(raw) => heading.unwrap_or(&line).to_string().yellow().bold(),
-                Some(heading) => heading.to_string().cyan().bold(),
-                None => line.into(),
-            }
-            .into()
-        })
-        .collect()
-}
-
-/// A line with each Markdown link cut to its words.
-fn without_addresses(line: &str) -> String {
-    let mut parts = line.split("](");
-    let mut out = parts.next().unwrap_or_default().to_string();
-    for part in parts {
-        match (out.rsplit_once('['), part.split_once(')')) {
-            (Some((before, words)), Some((address, after))) if !address.contains(' ') => {
-                let before = before.strip_suffix('!').unwrap_or(before);
-                out = [before, words, after].concat();
-            }
-            _ => out = [&out, "](", part].concat(),
+        Some(Err(error)) => {
+            let parts = error.lines().flat_map(|line| text::wrap(line, inner));
+            parts.map(|part| part.red().into()).collect()
         }
+        Some(Ok(text)) => markdown::lines(text, inner),
+    };
+    let mut lines = vec!["What this means for your config".magenta().bold().into()];
+    lines.extend(answer);
+    for line in &mut lines {
+        line.spans.insert(0, bar.clone());
     }
-    out
+    let rule = format!("{:─<width$}", "── Release notes ");
+    lines.extend([Line::default(), rule.dim().into(), Line::default()]);
+    lines
 }
 
 #[cfg(test)]
@@ -321,12 +307,5 @@ mod tests {
         let screen = drawn(&mut view, &news);
         assert!(screen.contains(" jq 1.8.0 → 1.8.1 · brew "), "{screen}");
         assert!(screen.contains("10.3.0 → 10.4.0"), "{screen}");
-    }
-
-    #[test]
-    fn links_are_cut_to_their_words() {
-        let line =
-            "* fix it ([#12](https://a.b/12)) in [`x`](https://a.b), see f[0](a b) and ![](c)";
-        assert_eq!(without_addresses(line), "* fix it (#12) in `x`, see f[0](a b) and ");
     }
 }

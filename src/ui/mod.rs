@@ -1,6 +1,7 @@
 //! The interface.
 
 mod changes;
+mod markdown;
 mod run;
 mod widgets;
 

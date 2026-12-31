@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use ratatui::style::Color;
+use ratatui::text::Span;
 
 /// What a terminal would leave on the line: no escape sequences, and only what
 /// follows the last carriage return.
@@ -37,7 +38,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_inclusive(' ') {
         let line = lines.last_mut().expect("starts with one");
-        let length = line.chars().count() + word.trim_end().chars().count();
+        let length = Span::raw(&*line).width() + Span::raw(word.trim_end()).width();
         if length <= width || line.trim().is_empty() {
             line.push_str(word);
         } else {
