@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use jiff::Timestamp;
 
 use crate::config::Config;
@@ -56,12 +56,6 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(change: Change) -> Item {
-        let nothing = || OnceLock::from(Err("removed, so there is nothing to read".into()));
-        let notes = change.new.is_none().then(|| Arc::new(nothing()));
-        Item { change, notes, explanation: None }
-    }
-
     /// None until they are asked for.
     pub fn notes(&self) -> Option<Loading<'_, Notes>> {
         self.notes.as_ref().map(Loading::from)
@@ -104,7 +98,7 @@ impl News {
     /// Takes in the changes recorded since.
     pub fn reload(&mut self) {
         let new = self.store.history().into_iter().skip(self.items.len());
-        self.items.extend(new.map(Item::new));
+        self.items.extend(new.map(|change| Item { change, notes: None, explanation: None }));
     }
 
     /// How many packages are followed, and from how many tools.
@@ -153,7 +147,7 @@ impl News {
     pub fn has_kept(&mut self, i: usize) -> bool {
         let Item { change, notes, .. } = &mut self.items[i];
         if notes.is_none() {
-            let kept = self.config.tool(&change.tool).and_then(|tool| notes::kept(tool, change));
+            let kept = notes::kept(self.config, change);
             *notes = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
         }
         notes.is_some()
@@ -163,7 +157,7 @@ impl News {
     pub fn fetch(&mut self, i: usize) -> Pending<Notes> {
         let Item { change, notes, .. } = &mut self.items[i];
         let (config, change) = (self.config, change.clone());
-        Arc::clone(notes.get_or_insert_with(|| start(move || fetch(config, &change))))
+        Arc::clone(notes.get_or_insert_with(|| start(move || notes::fetch(config, &change))))
     }
 
     /// Asks what a change means for the user's config, once its notes are here.
@@ -180,10 +174,4 @@ impl News {
     pub fn mark_read(&self) -> Result<()> {
         self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
     }
-}
-
-pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
-    let tool = config.tool(&change.tool);
-    let tool = tool.with_context(|| format!("[{}] is no longer in the config", change.tool))?;
-    notes::cached(tool, change)
 }

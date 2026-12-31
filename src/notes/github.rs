@@ -5,15 +5,18 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
 use ureq::tls::{RootCerts, TlsConfig};
 
+use super::Notes;
 use crate::shell;
 
+const API: &str = "https://api.github.com/";
 const MAX_BODY: u64 = 64 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,28 +28,6 @@ pub struct Release {
     pub body: Option<String>,
     pub draft: bool,
     pub prerelease: bool,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    name: String,
-    #[serde(rename = "type")]
-    kind: String,
-}
-
-#[derive(Deserialize)]
-struct Comparison {
-    commits: Vec<Commit>,
-}
-
-#[derive(Deserialize)]
-struct Commit {
-    commit: Message,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    message: String,
 }
 
 impl Repo {
@@ -90,62 +71,62 @@ impl Repo {
         Ok(refs.lines().filter_map(|line| Some(line.split_once("refs/tags/")?.1.into())).collect())
     }
 
-    /// The newest, newest first.
+    pub fn compare_url(&self, old: &str, new: &str) -> String {
+        format!("{}/compare/{old}...{new}", self.url())
+    }
+
+    /// The newest first.
     pub fn releases(&self, count: usize) -> Result<Vec<Release>> {
         api(&format!("repos/{}/releases?per_page={count}", self.0))
     }
 
     /// The names of the files at the top of the repo.
     pub fn files(&self, tag: &str) -> Result<Vec<String>> {
-        let entries: Vec<Entry> = api(&format!("repos/{}/contents?ref={tag}", self.0))?;
-        Ok(entries.into_iter().filter(|e| e.kind == "file").map(|e| e.name).collect())
+        let tag = tag.replace('+', "%2B");
+        let entries: Vec<Value> = api(&format!("repos/{}/contents?ref={tag}", self.0))?;
+        let files = entries.iter().filter(|entry| entry["type"] == "file");
+        Ok(files.filter_map(|file| Some(file["name"].as_str()?.into())).collect())
     }
 
-    pub fn file(&self, tag: &str, path: &str) -> Result<String> {
-        get(&format!("https://raw.githubusercontent.com/{}/{tag}/{path}", self.0))
+    pub fn file(&self, tag: &str, path: &str) -> Result<Notes> {
+        let text = get(&format!("https://raw.githubusercontent.com/{}/{tag}/{path}", self.0))?;
+        Ok(Notes { text, url: format!("{}/blob/{tag}/{path}", self.url()) })
     }
 
     /// The first line of each commit between two tags, newest first.
     pub fn commits(&self, old: &str, new: &str) -> Result<Vec<String>> {
-        let comparison: Comparison = api(&format!("repos/{}/compare/{old}...{new}", self.0))?;
-        let first_line =
-            |c: Commit| c.commit.message.lines().next().unwrap_or_default().to_string();
-        Ok(comparison.commits.into_iter().rev().map(first_line).collect())
+        let comparison: Value = api(&format!("repos/{}/compare/{old}...{new}", self.0))?;
+        let commits = comparison["commits"].as_array().into_iter().flatten().rev();
+        let first_line = |commit: &Value| {
+            Some(commit["commit"]["message"].as_str()?.lines().next()?.to_string())
+        };
+        Ok(commits.filter_map(first_line).collect())
     }
 }
 
 fn api<T: DeserializeOwned>(path: &str) -> Result<T> {
-    let mut request = agent()
-        .get(format!("https://api.github.com/{path}"))
-        .header("Accept", "application/vnd.github+json");
-    if let Some(token) = token() {
+    let answer = get(&format!("{API}{path}"))?;
+    serde_json::from_str(&answer).with_context(|| format!("GitHub's answer for {path}"))
+}
+
+/// Any address, with nothing of the user's sent along but to GitHub's API.
+pub fn get(url: &str) -> Result<String> {
+    let mut request = agent().get(url);
+    if url.starts_with(API)
+        && let Some(token) = token()
+    {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
-    let mut response = request.call().context("could not reach GitHub")?;
+    let mut response = request.call().with_context(|| format!("could not reach {url}"))?;
     let status = response.status();
-    if matches!(status.as_u16(), 403 | 429) {
-        let left = response.headers().get("x-ratelimit-remaining");
-        if left.is_some_and(|left| left == "0") {
-            bail!("GitHub's hourly limit is used up, which a token in GITHUB_TOKEN raises");
-        }
+    if matches!(status.as_u16(), 403 | 429)
+        && response.headers().get("x-ratelimit-remaining").is_some_and(|left| left == "0")
+    {
+        bail!("GitHub's hourly limit is used up, which a token in GITHUB_TOKEN raises");
     }
     if !status.is_success() {
-        bail!("GitHub answered {status} for {path}");
+        bail!("{url} answered {status}");
     }
-    let body = read(&mut response)?;
-    serde_json::from_str(&body).with_context(|| format!("GitHub's answer for {path}"))
-}
-
-/// Any address, with nothing of the user's sent along.
-pub fn get(url: &str) -> Result<String> {
-    let mut response = agent().get(url).call().with_context(|| format!("could not reach {url}"))?;
-    if !response.status().is_success() {
-        return Err(anyhow!("{url} answered {}", response.status()));
-    }
-    read(&mut response)
-}
-
-fn read(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> {
     Ok(response.body_mut().with_config().limit(MAX_BODY).read_to_string()?)
 }
 

@@ -5,6 +5,7 @@ mod changelog;
 mod github;
 mod version;
 
+use std::cmp::Reverse;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -13,12 +14,12 @@ use std::thread;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::config::Tool;
+use crate::config::{Config, Tool};
 use crate::history::Change;
 use crate::{paths, shell, versions};
 pub use breaking::is_breaking;
 use github::{Release, Repo};
-use version::{Version, is_prerelease, prefix};
+use version::{Version, prefix};
 
 const MAX_LENGTH: usize = 60_000;
 /// Fewer letters than this in a release says no more than where to look.
@@ -39,16 +40,19 @@ impl Notes {
 }
 
 /// The notes kept from last time.
-pub fn kept(tool: &Tool, change: &Change) -> Option<Notes> {
-    serde_json::from_str(&fs::read_to_string(cache_file(tool, change)).ok()?).ok()
+pub fn kept(config: &Config, change: &Change) -> Option<Notes> {
+    let file = cache_file(config.tool(&change.tool)?, change);
+    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
 }
 
-/// The same, or else fetched and kept.
-pub fn cached(tool: &Tool, change: &Change) -> Result<Notes> {
-    if let Some(notes) = kept(tool, change) {
+/// The same, or else found and kept.
+pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
+    if let Some(notes) = kept(config, change) {
         return Ok(notes);
     }
-    let notes = fetch(tool, change)?;
+    let tool = config.tool(&change.tool);
+    let tool = tool.with_context(|| format!("[{}] is no longer in the config", change.tool))?;
+    let notes = find(tool, change)?;
     let file = cache_file(tool, change);
     let folder = file.parent().unwrap_or(&file);
     // Without a cache it is only slower.
@@ -68,12 +72,16 @@ fn cache_file(tool: &Tool, change: &Change) -> PathBuf {
     paths::cache_dir().join("notes").join(file)
 }
 
-fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
-    let new = change.new.as_deref().context("this was removed")?;
+fn find(tool: &Tool, change: &Change) -> Result<Notes> {
+    let new = change.new.as_deref().context("removed, so there is nothing to read")?;
     let mut notes = match versions::clone(tool, &change.name) {
         Some(clone) => from_clone(&clone, change, new)?,
         None => from_project(tool, change, new)?,
     };
+    notes.text = notes.text.replace('\r', "");
+    if notes.text.trim().is_empty() {
+        bail!("{} says nothing about this", notes.url);
+    }
     if notes.text.len() > MAX_LENGTH {
         notes.text.truncate(notes.text.floor_char_boundary(MAX_LENGTH));
         notes.text.push_str("\n[cut here]");
@@ -82,28 +90,26 @@ fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
 }
 
 fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<Notes> {
-    let git = |args: &[&str]| shell::git(clone, args);
-    let text = match &change.old {
-        Some(old) => git(&["log", "--format=%s", &format!("{old}..{new}")])?,
-        None => git(&["log", "--format=%s", "-1", new])?,
-    };
-    let remote = git(&["remote", "get-url", "origin"])?;
-    let page = Repo::mentioned_in(&remote, &change.name).map(|repo| repo.url());
-    let url = match (page, &change.old) {
-        (Some(page), Some(old)) => format!("{page}/compare/{old}...{new}"),
-        (Some(page), None) => page,
+    // With nothing before it, the newest commit alone.
+    let range = change.old.as_ref().map_or(format!("{new}^!"), |old| format!("{old}..{new}"));
+    let text = shell::git(clone, &["log", "--format=%s", &range])?;
+    let remote = shell::git(clone, &["remote", "get-url", "origin"])?;
+    let url = match (Repo::mentioned_in(&remote, &change.name), &change.old) {
+        (Some(repo), Some(old)) => repo.compare_url(old, new),
+        (Some(repo), None) => repo.url(),
         (None, _) => remote.trim().to_string(),
     };
     Ok(Notes { text, url })
 }
 
 fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<Notes> {
-    let repo = repo(tool, &change.name)?;
-    let new = Version::parse(installed);
+    let new = &Version::parse(installed);
     let old = change.old.as_deref().map(Version::parse);
-    if old.as_ref().is_some_and(|old| old >= &new) {
+    let old = old.as_ref();
+    if old.is_some_and(|old| old >= new) {
         bail!("this is not a newer version, so there is nothing new to read");
     }
+    let repo = repo(tool, &change.name)?;
     let changelog = tool.changelog(&change.name);
     let (tags, newest) = thread::scope(|scope| {
         let newest = scope.spawn(|| match changelog {
@@ -113,36 +119,72 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<Notes> 
         (repo.tags(), newest.join().expect("no panic"))
     });
     let tags = tags?;
-    let tags = Tags::between(&tags, &change.name, old.as_ref(), &new)
+    let (old_tag, new_tag) = ends(&tags, &change.name, old, new)
         .with_context(|| format!("{} has no tag for {installed}", repo.url()))?;
 
     if let Some(path) = changelog {
-        let path = path.replace("{version}", &tags.new[prefix(tags.new).len()..]);
-        let text = repo.file(tags.new, &path)?;
-        let url = format!("{}/blob/{}/{path}", repo.url(), tags.new);
+        let path = path.replace("{version}", &new_tag[prefix(new_tag).len()..]);
+        let Notes { text, url } = repo.file(new_tag, &path)?;
         // One that covers a single version has nothing to cut.
-        let text = changelog::between(&text, old.as_ref(), &new).unwrap_or(text);
+        let text = changelog::between(&text, old, new).unwrap_or(text);
         return Ok(Notes { text, url });
     }
 
-    let releases = tags.releases(&repo, newest?)?;
+    // A hundred only where ten fall short, since each lists all its files, and a
+    // hundred can be many megabytes.
+    let mut releases = newest?;
+    let first_tag = old_tag.unwrap_or(new_tag);
+    let reaches_back = releases.iter().any(|release| release.tag_name == first_tag);
+    if releases.len() == NEWEST && !reaches_back {
+        releases = repo.releases(100)?;
+    }
+    releases.retain(|release| is_passed(release, old, new_tag, new));
     let section =
         |release: &Release| format!("# {}\n\n{}\n\n", release.tag_name, body(release).trim());
     let mut text: String = releases.iter().filter(|r| letters(body(r)) > 0).map(section).collect();
     let mut url = format!("{}/releases", repo.url());
-    if !releases.iter().any(|release| letters(body(release)) >= ENOUGH) {
-        if let Some(notes) = from_changelog(&repo, &tags, old.as_ref(), &new)? {
-            return Ok(notes);
-        }
-        if let Some(old) = tags.old {
-            text += &repo.commits(old, tags.new)?.join("\n");
-            url = format!("{}/compare/{old}...{}", repo.url(), tags.new);
+    if releases.iter().any(|release| letters(body(release)) >= ENOUGH) {
+        return Ok(Notes { text, url });
+    }
+    for file in repo.files(new_tag)?.iter().filter(|file| changelog::is_changelog(file)) {
+        let Notes { text, url } = repo.file(new_tag, file)?;
+        if let Some(text) = changelog::between(&text, old, new) {
+            return Ok(Notes { text, url });
         }
     }
-    if text.trim().is_empty() {
-        bail!("{} says nothing about {}", repo.url(), tags.new);
+    if let Some(old_tag) = old_tag {
+        text += &repo.commits(old_tag, new_tag)?.join("\n");
+        url = repo.compare_url(old_tag, new_tag);
     }
-    Ok(Notes { text: text.replace('\r', ""), url })
+    Ok(Notes { text, url })
+}
+
+/// The tags to compare: the last at or before `old`, and the one for `new`.
+fn ends<'a>(
+    tags: &'a [String],
+    package: &str,
+    old: Option<&Version>,
+    new: &Version,
+) -> Option<(Option<&'a str>, &'a str)> {
+    let at_new = tags.iter().filter(|tag| &Version::parse(tag) == new);
+    // A repo with many packages puts each one's name in its tags.
+    let new_tag = at_new.min_by_key(|tag| (!prefix(tag).contains(package), tag.len()))?;
+    let own = tags.iter().filter(|tag| prefix(tag) == prefix(new_tag));
+    // The shortest, since 1.2.0-rc.1 reads as 1.2.0 too.
+    let old_tag = own
+        .map(|tag| (Version::parse(tag), Reverse(tag.len()), tag.as_str()))
+        .filter(|(version, ..)| !version.is_empty() && old.is_some_and(|old| version <= old))
+        .max();
+    Some((old_tag.map(|(.., tag)| tag), new_tag))
+}
+
+/// Whether a release is one that the change went through.
+fn is_passed(release: &Release, old: Option<&Version>, new_tag: &str, new: &Version) -> bool {
+    let version = Version::parse(&release.tag_name);
+    let is_between = !release.prerelease
+        && prefix(&release.tag_name) == prefix(new_tag)
+        && old.is_some_and(|old| version > *old && version < *new);
+    !release.draft && (is_between || release.tag_name == new_tag)
 }
 
 fn repo(tool: &Tool, package: &str) -> Result<Repo> {
@@ -164,21 +206,6 @@ fn repo(tool: &Tool, package: &str) -> Result<Repo> {
     repo.with_context(|| format!("`{source}` leads to no GitHub repo"))
 }
 
-fn from_changelog(
-    repo: &Repo,
-    tags: &Tags,
-    old: Option<&Version>,
-    new: &Version,
-) -> Result<Option<Notes>> {
-    for file in repo.files(tags.new)?.iter().filter(|file| changelog::is_changelog(file)) {
-        if let Some(text) = changelog::between(&repo.file(tags.new, file)?, old, new) {
-            let url = format!("{}/blob/{}/{file}", repo.url(), tags.new);
-            return Ok(Some(Notes { text, url }));
-        }
-    }
-    Ok(None)
-}
-
 fn body(release: &Release) -> &str {
     release.body.as_deref().unwrap_or_default()
 }
@@ -191,65 +218,29 @@ fn letters(text: &str) -> usize {
         .sum()
 }
 
-/// A package's own tags for the versions a change went through.
-#[derive(Debug, PartialEq)]
-struct Tags<'a> {
-    old: Option<&'a str>,
-    new: &'a str,
-    /// Every release after `old`, up to and including `new`.
-    passed: Vec<&'a str>,
-}
-
-impl<'a> Tags<'a> {
-    fn between(
-        tags: &'a [String],
-        package: &str,
-        old: Option<&Version>,
-        new: &Version,
-    ) -> Option<Tags<'a>> {
-        let at_new = tags.iter().filter(|tag| &Version::parse(tag) == new);
-        // A repo with many packages puts each one's name in its tags.
-        let new_tag = at_new.min_by_key(|tag| (!prefix(tag).contains(package), tag.len()))?;
-        let mut own: Vec<(Version, &str)> = tags
-            .iter()
-            .filter(|tag| prefix(tag) == prefix(new_tag) && !is_prerelease(tag))
-            .map(|tag| (Version::parse(tag), tag.as_str()))
-            .filter(|(version, _)| version < new)
-            .collect();
-        own.sort();
-        let from = old.map_or(own.len(), |old| own.partition_point(|(version, _)| version <= old));
-        let mut passed: Vec<&str> = own[from..].iter().map(|&(_, tag)| tag).collect();
-        passed.push(new_tag);
-        Some(Tags { old: old.and(from.checked_sub(1)).map(|i| own[i].1), new: new_tag, passed })
-    }
-
-    fn releases(&self, repo: &Repo, newest: Vec<Release>) -> Result<Vec<Release>> {
-        // Ten first, since each lists all its files, and a hundred can be many
-        // megabytes.
-        let mut releases = newest;
-        let has = |tag: &str| releases.iter().any(|release| release.tag_name == tag);
-        let reaches_old = self.old.is_some_and(has);
-        if releases.len() == NEWEST && !reaches_old && !self.passed.iter().all(|tag| has(tag)) {
-            releases = repo.releases(100)?;
-        }
-        releases.retain(|release| {
-            !release.draft
-                && (!release.prerelease || release.tag_name == self.new)
-                && self.passed.contains(&release.tag_name.as_str())
-        });
-        Ok(releases)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn passed(tags: &[&str], package: &str, old: &str, new: &str) -> (Option<String>, Vec<String>) {
-        let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
+    /// The ends found among a repo's tags, and the releases between them.
+    fn passed<'a>(
+        tags: &[&'a str],
+        package: &str,
+        old: &str,
+        new: &str,
+    ) -> (Option<String>, Vec<&'a str>) {
+        let all: Vec<String> = tags.iter().map(ToString::to_string).collect();
         let old = (!old.is_empty()).then(|| Version::parse(old));
-        let found = Tags::between(&tags, package, old.as_ref(), &Version::parse(new)).unwrap();
-        (found.old.map(Into::into), found.passed.into_iter().map(Into::into).collect())
+        let new = Version::parse(new);
+        let (old_tag, new_tag) = ends(&all, package, old.as_ref(), &new).unwrap();
+        let release = |tag: &str| Release {
+            tag_name: tag.into(),
+            body: None,
+            draft: false,
+            prerelease: tag.contains("beta") || tag.contains("rc"),
+        };
+        let is_passed = |tag: &&str| is_passed(&release(tag), old.as_ref(), new_tag, &new);
+        (old_tag.map(Into::into), tags.iter().copied().filter(is_passed).collect())
     }
 
     #[test]
@@ -258,9 +249,10 @@ mod tests {
         let (old, between) = passed(&atuin, "atuin", "18.29.0", "18.31.0");
         assert_eq!(old.unwrap(), "v18.29.0");
         assert_eq!(between, ["v18.30.0", "v18.30.1", "v18.31.0"]);
-        assert_eq!(passed(&atuin, "atuin", "", "18.30.0"), (None, vec!["v18.30.0".into()]));
+        assert_eq!(passed(&atuin, "atuin", "", "18.30.0"), (None, vec!["v18.30.0"]));
         let tmux = ["3.7c", "3.8", "3.8a", "3.8b", "3.9-rc"];
         assert_eq!(passed(&tmux, "tmux", "3.8", "3.8b").1, ["3.8a", "3.8b"]);
+        assert_eq!(passed(&atuin, "atuin", "18.30.0", "18.31.0").0.unwrap(), "v18.30.0");
     }
 
     #[test]
@@ -269,7 +261,7 @@ mod tests {
         let (old, between) = passed(&tags, "core", "2.0.0", "2.1.0");
         assert_eq!(
             (old.unwrap().as_str(), between),
-            ("core@2.0.0", vec!["core@2.0.5".into(), "core@2.1.0".into()])
+            ("core@2.0.0", vec!["core@2.0.5", "core@2.1.0"])
         );
     }
 }

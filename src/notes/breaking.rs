@@ -3,14 +3,12 @@
 
 pub fn is_breaking(line: &str) -> bool {
     let plain = line.to_lowercase().replace(['*', '_', '`'], "");
-    let opening = plain.trim_start_matches([' ', '-', '•']);
-    let is_heading = line.starts_with('#');
-    is_breaking_commit(line)
-        || opening.starts_with("breaking:")
-        || (is_heading && plain.split_whitespace().any(|word| word == "breaking"))
-        || plain.contains("(breaking")
-        || plain.contains("[breaking")
-        || plain.split("breaking change").collect::<Vec<_>>().windows(2).any(|w| !is_denied(w[0]))
+    let is_announced = |(at, word): (usize, &str)| {
+        let (before, after) = (&plain[..at], &plain[at + word.len()..]);
+        let opens = after.starts_with([':', ')', ']', ',', '/']) || after.starts_with(" change");
+        (opens || line.starts_with('#')) && !is_denied(before)
+    };
+    is_breaking_commit(line) || plain.match_indices("breaking").any(is_announced)
 }
 
 /// A conventional commit's exclamation mark, as in "feat(icons)!: new set".
@@ -20,7 +18,7 @@ fn is_breaking_commit(line: &str) -> bool {
     !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase())
 }
 
-/// Whether what comes before "breaking change" says there is none.
+/// Whether what comes before "breaking" says there is none.
 fn is_denied(before: &str) -> bool {
     before.ends_with("non-")
         || before

@@ -61,18 +61,6 @@ pub fn prefix(tag: &str) -> &str {
     &tag[..start(tag)]
 }
 
-pub fn is_prerelease(tag: &str) -> bool {
-    const WORDS: [&str; 8] = ["alpha", "beta", "canary", "dev", "nightly", "pre", "preview", "rc"];
-    let version = tag[start(tag)..].to_lowercase();
-    let is_word = |word: &str| WORDS.contains(&word);
-    // Python's 1.2.0b1, where a letter with no number after it is a release.
-    let python = version
-        .as_bytes()
-        .windows(3)
-        .any(|w| w[0].is_ascii_digit() && matches!(w[1], b'a' | b'b') && w[2].is_ascii_digit());
-    python || version.split(|c: char| !c.is_ascii_alphabetic()).any(is_word)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,15 +85,5 @@ mod tests {
         let sorted = ["3.7c", "3.8", "3.8a", "3.8b", "3.9", "3.10"];
         assert!(sorted.is_sorted_by(|a, b| Version::parse(a) < Version::parse(b)));
         assert!(Version::parse("2026-11-30") < Version::parse("2026-12-14"));
-    }
-
-    #[test]
-    fn prereleases_are_told_from_lettered_releases() {
-        for tag in ["3.9-rc", "v1.0.0-beta.2", "1.2.0b1", "v0.13.0-dev", "2.0.0-rc.1"] {
-            assert!(is_prerelease(tag), "{tag}");
-        }
-        for tag in ["3.8b", "v1.2.3", "prettier@3.8.0", "devcontainer-1.0.0"] {
-            assert!(!is_prerelease(tag), "{tag}");
-        }
     }
 }

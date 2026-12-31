@@ -140,7 +140,7 @@ fn print_changes(mut news: News, name: Option<&str>) -> Result<()> {
     };
     let change = news.items.iter().map(|item| &item.change).rfind(|change| change.name == name);
     let change = change.with_context(|| format!("no change to {name} seen yet"))?;
-    let notes = news::fetch(news.config, change)?;
+    let notes = notes::fetch(news.config, change)?;
     println!("{} {}\n{}\n\n{}", change.name, change.versions(), notes.url, notes.text);
     Ok(())
 }
