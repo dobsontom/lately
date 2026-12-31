@@ -7,7 +7,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph};
 
-use super::widgets::{Hint, TextPane, list, pane, row, spinner, split};
+use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
@@ -119,10 +119,13 @@ impl RunView {
         hints
     }
 
-    /// How many lines it needs side by side, so a short run leaves the rest of
-    /// the terminal as it was.
+    /// How many lines it needs, so a short run leaves the rest of the terminal
+    /// as it was.
     pub fn height(&self, news: &News, width: u16) -> usize {
         let steps = self.runner.jobs.len() + 1;
+        if width < SIDE_BY_SIDE {
+            return steps + 2 + self.summary(news, width).len();
+        }
         self.summary(news, width - LIST_WIDTH).len().max(steps).max(MIN_LINES)
     }
 

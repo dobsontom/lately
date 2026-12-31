@@ -20,7 +20,7 @@ use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
 use run::RunView;
-use widgets::{Hint, SIDE_BY_SIDE, pane, spinner};
+use widgets::{Hint, pane, spinner};
 
 const TICK: Duration = Duration::from_millis(80);
 /// Shorter, since each step waits for a tick to see that the last one ended.
@@ -240,7 +240,7 @@ impl App {
         let most = self.news.config.settings.height.unwrap_or(50);
         let lines = match (&self.run, self.view) {
             _ if self.prompt == Prompt::Help => self.keys().count(),
-            (Some(run), View::Run) if width >= SIDE_BY_SIDE => run.height(&self.news, width),
+            (Some(run), View::Run) => run.height(&self.news, width),
             _ => return most,
         };
         u16::try_from(lines + 4).unwrap_or(u16::MAX).min(most)
