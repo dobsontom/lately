@@ -2,7 +2,141 @@
 
 See what changed in the tools you've installed, and whether it matters to you.
 
-Early days: nothing here is ready to use yet.
+Lately follows the tools on your machine, whichever package manager they came from. It shows what
+has changed since you last looked, with the release notes alongside and breaking changes marked. It
+can run your updates too:
+
+```console
+$ lately update
+! neovim  0.12.7 → 0.13.0   breaking change
+  jq      1.8.1 → 1.8.2
+  ruff    0.15.0 → 0.15.1
+✓ 3 updated · 2.0s · lately for details
+```
+
+## Features
+
+- Follows anything that can list its versions, such as a package manager or a single tool, and
+  folders of Git clones, such as plugins. Each takes a line or two of config, and none is built in.
+- Sees every change, whether you made it, another program did, or the tool updated itself.
+- Finds the release notes for every version in between, from the project's GitHub releases, its
+  changelog, or its commits.
+- Runs your updates side by side, in the order you need. They take up one line until you press a
+  key, which opens their logs, where you can cancel a step or run it again.
+- Can check that things still work after an update, and list what has changed since they last did.
+- Can ask a language model what in the notes affects your own config.
+
+## Requirements
+
+- Linux or macOS.
+- Git.
+- Rust 1.91 or later, to build it.
+
+## Installation
+
+```sh
+cargo install --git https://github.com/dobsontom/lately
+```
+
+Then save [`config.example.toml`](config.example.toml) as `~/.config/lately/config.toml`, and keep
+the tools you use.
+
+## Usage
+
+| Command         | Does                                                       |
+| --------------- | ---------------------------------------------------------- |
+| `lately`        | shows every change, newest first, beside its release notes |
+| `lately NAME`   | shows only the packages with `NAME` in their name          |
+| `lately update` | runs your updates, and shows what they changed             |
+
+The first run only records what you have, so changes appear from the second. Press `?` for the keys.
+
+Without a terminal, `lately` prints the changes you haven't read, and `lately NAME` prints the
+release notes for the last change to that package. `lately update` exits with 1 if anything failed.
+
+## Configuration
+
+`~/.config/lately/config.toml` has a table for each tool. Its name is up to you:
+
+```toml
+[brew]
+versions = "brew list --versions"
+source = "brew info --json=v2 {name}"
+update = "brew upgrade"
+
+[tmux-plugins]
+clones = "~/.tmux/plugins/*"
+```
+
+Commands run with `sh`, from the config's own folder. A tool that isn't installed is skipped.
+
+| Option       | Set it to                                                                        |
+| ------------ | -------------------------------------------------------------------------------- |
+| `versions`   | a command that lists what is installed                                           |
+| `clones`     | a glob, or a list of them, matching Git clones to follow by commit               |
+| `source`     | an address, or a command that prints one, leading to a package's GitHub repo     |
+| `update`     | a command that updates everything the tool has                                   |
+| `after`      | the tools whose updates have to finish before this one's starts                  |
+| `can_cancel` | `false` if the update isn't safe to stop half way                                |
+| `when`       | a shell test that has to pass for the tool to be used, such as `test -d ~/.tmux` |
+| `package`    | [exceptions for single packages](#exceptions-for-a-package)                      |
+
+`versions` can print `name version` or `name@version` on each line, with anything around them, or
+only a version, as many tools do for `--version`.
+
+`source` has `{name}` replaced by the package's name. What it leads to doesn't have to be a GitHub
+page. A registry's JSON works, for instance, since Lately looks for GitHub addresses in it.
+
+### Exceptions for a package
+
+```toml
+[brew]
+package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
+```
+
+| Option        | Set it to                                                                         |
+| ------------- | --------------------------------------------------------------------------------- |
+| `source`      | where to look for this package's repo, in place of the tool's `source`            |
+| `changelog`   | the file in its repo with the release notes, with `{version}` for the new version |
+| `config_name` | what your config calls it, if that isn't its name                                 |
+
+### Settings
+
+The `[settings]` table is for everything that isn't about one tool:
+
+| Option    | Set it to                                                                     |
+| --------- | ----------------------------------------------------------------------------- |
+| `check`   | a command to run after every update, which fails if something no longer works |
+| `hide`    | text, or a list of it, that marks a warning as one not to show again          |
+| `explain` | a command that reads a prompt and prints an answer, such as `claude --print`  |
+| `config`  | the folders, each in a Git repo, with the config `explain` is about           |
+
+With `explain` set, `e` asks what in the open release notes affects you. It sends the notes, and the
+files under `config` that mention the tool, to that command. Files Git doesn't track are never sent,
+as that is where secrets tend to be. Nothing is sent until you press `e`.
+
+### Updates that need a password
+
+Updates have no terminal to ask for one on, so `sudo` fails straight away if it needs a password.
+Either allow that one command without a password in `sudoers`, or leave out that tool's `update` and
+run it yourself. Lately still sees what changed.
+
+### GitHub's hourly limit
+
+GitHub allows 60 requests an hour without a token. Lately uses the one in `GITHUB_TOKEN` or
+`GH_TOKEN`, or the [GitHub CLI](https://cli.github.com)'s if you're signed in to it, and sends it
+only to GitHub's API.
+
+## Files
+
+Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each update, and the
+release notes it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+and `XDG_CACHE_HOME`.
+
+## Development
+
+`cargo test` runs the tests, which need Git but no network. [prek](https://github.com/j178/prek)
+runs them as Git hooks, along with Clippy, rustfmt, and [oxfmt](https://oxc.rs).
 
 ## Licence
 
