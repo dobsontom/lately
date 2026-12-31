@@ -82,9 +82,6 @@ Commands run with `sh`, from the config's own folder. A tool that isn't installe
 | `when`       | a shell test that has to pass for the tool to be used, such as `test -d ~/.tmux` |
 | `package`    | [exceptions for single packages](#exceptions-for-a-package)                      |
 
-A tool that another one's update also changes needs no `update` of its own. Name the other in its
-`after`, and Lately looks at it again once that update has finished.
-
 `versions` can print `name version` or `name@version` on each line, with anything around them, or
 only a version, as many tools do for `--version`.
 
@@ -93,6 +90,9 @@ page. A registry's JSON works, for instance, since Lately looks for GitHub addre
 
 Lately looks for a changelog itself where a project's releases say too little. Set `changelog` for
 one it can't find, with `{version}` for the new version if each has a file of its own.
+
+A tool that another one's update also changes needs no `update` of its own. Name the other in its
+`after`, and Lately looks at it again once that update has finished.
 
 ### Exceptions for a package
 
