@@ -156,14 +156,13 @@ impl Config {
         loop {
             let names: Vec<&str> = waiting.iter().map(|tool| tool.name.as_str()).collect();
             let waits = |tool: &&Tool| tool.after.iter().any(|name| names.contains(&name.as_str()));
-            let still: Vec<&Tool> = waiting.iter().copied().filter(waits).collect();
-            if still.is_empty() {
+            waiting.retain(waits);
+            if waiting.is_empty() {
                 return Ok(());
             }
-            if still.len() == waiting.len() {
+            if waiting.len() == names.len() {
                 bail!("these run after each other: {}", names.join(", "));
             }
-            waiting = still;
         }
     }
 }

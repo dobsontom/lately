@@ -7,7 +7,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListItem, ListState, Paragraph};
 
-use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row};
+use super::widgets::{Hint, TextPane, list, pane, row, split};
 use crate::history::Change;
 use crate::news::News;
 use crate::report;
@@ -29,13 +29,6 @@ pub struct RunView {
     text: TextPane,
 }
 
-pub enum Pressed {
-    Nothing,
-    Say(String),
-    /// A change to show the notes of.
-    Open(usize),
-}
-
 impl RunView {
     pub fn new(runner: Runner) -> RunView {
         RunView { runner, selected: 0, list: ListState::default(), text: TextPane::default() }
@@ -45,9 +38,10 @@ impl RunView {
         self.selected.checked_sub(1)
     }
 
-    pub fn press(&mut self, key: KeyEvent, news: &News) -> Pressed {
+    /// Returns a change to show the notes of. An error is for the user to read.
+    pub fn press(&mut self, key: KeyEvent, news: &News) -> Result<Option<usize>, String> {
         if self.text.press(key) {
-            return Pressed::Nothing;
+            return Ok(None);
         }
         let job = self.selected_job().map(|i| (i, &self.runner.jobs[i]));
         match (key.code, job) {
@@ -56,25 +50,26 @@ impl RunView {
             (KeyCode::Enter, _) => {
                 return self
                     .change_to_open(news)
-                    .map_or(Pressed::Say("nothing has changed here".into()), Pressed::Open);
+                    .ok_or("nothing has changed here".into())
+                    .map(Some);
             }
             (KeyCode::Char('x'), Some((_, job)))
                 if job.state == State::Running && !job.step.can_cancel =>
             {
-                return Pressed::Say(format!("{} is not safe to stop half way", job.step.name));
+                return Err(format!("{} is not safe to stop half way", job.step.name));
             }
             (KeyCode::Char('x'), Some((i, job))) if !job.state.is_over() => self.runner.cancel(i),
             (KeyCode::Char('x'), _) => {
-                return Pressed::Say("select a running or waiting step to cancel it".into());
+                return Err("select a running or waiting step to cancel it".into());
             }
             (KeyCode::Char('r'), Some((i, job))) if job.state.is_over() => self.runner.retry(i),
             (KeyCode::Char('r'), _) => {
-                return Pressed::Say("select a finished step to run it again".into());
+                return Err("select a finished step to run it again".into());
             }
             (KeyCode::Char('R'), _) => self.runner.retry_failed(),
             _ => {}
         }
-        Pressed::Nothing
+        Ok(None)
     }
 
     fn select(&mut self, row: usize) {
@@ -141,12 +136,7 @@ impl RunView {
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
-        let sides = if area.width < SIDE_BY_SIDE {
-            Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
-        } else {
-            Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Min(20)])
-        };
-        let [left, right] = sides.areas(area);
+        let [left, right] = split(area, LIST_WIDTH);
         self.draw_steps(frame, left, news, spinner);
 
         let Some(i) = self.selected_job() else {

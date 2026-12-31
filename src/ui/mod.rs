@@ -18,7 +18,7 @@ use crate::news::News;
 use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
-use run::{Pressed, RunView};
+use run::RunView;
 use widgets::{Hint, pane};
 
 const TICK: Duration = Duration::from_millis(80);
@@ -153,8 +153,7 @@ impl App {
         self.is_used = true;
         self.message.clear();
         if self.changes.is_typing && !is_ctrl_c(key) {
-            self.changes.press(key, &mut self.news);
-            return;
+            return self.changes.type_in(key.code);
         }
         if is_ctrl_c(key) || key.code == KeyCode::Char('q') {
             return self.ask_to_quit();
@@ -176,14 +175,14 @@ impl App {
             }
             (KeyCode::Esc, View::Changes) => self.changes.clear_filter(),
             (_, View::Changes) => {
-                self.message = self.changes.press(key, &mut self.news).unwrap_or_default();
+                self.message = self.changes.press(key, &mut self.news).err().unwrap_or_default();
             }
             (_, View::Run) => {
                 let Some(run) = &mut self.run else { return };
                 match run.press(key, &self.news) {
-                    Pressed::Nothing => {}
-                    Pressed::Say(message) => self.message = message,
-                    Pressed::Open(change) => {
+                    Ok(None) => {}
+                    Err(message) => self.message = message,
+                    Ok(Some(change)) => {
                         self.changes.clear_filter();
                         self.changes.select(change);
                         self.show(View::Changes);
@@ -341,9 +340,8 @@ impl App {
 }
 
 /// Every key pressed by the end of the wait, which the first one cuts short.
-fn keys_within(wait: Duration) -> std::io::Result<Vec<KeyEvent>> {
+fn keys_within(mut wait: Duration) -> std::io::Result<Vec<KeyEvent>> {
     let mut keys = Vec::new();
-    let mut wait = wait;
     while event::poll(wait)? {
         wait = Duration::ZERO;
         if let Event::Key(key) = event::read()?

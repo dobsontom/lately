@@ -4,12 +4,12 @@ use std::process::{Command, Stdio};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::{ListItem, ListState};
 
-use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, row};
+use super::widgets::{Hint, TextPane, list, row, split};
 use crate::history::Change;
 use crate::news::{Item, Loading, News};
 use crate::notes::is_breaking;
@@ -68,33 +68,33 @@ impl ChangesView {
         self.selected(&self.shown(news)).filter(|_| self.rested >= REST)
     }
 
-    /// Returns something to tell the user, if there is anything to.
-    pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Option<String> {
-        if self.is_typing {
-            self.notes.reset();
-            match key.code {
-                KeyCode::Enter => self.is_typing = false,
-                KeyCode::Esc => self.clear_filter(),
-                KeyCode::Backspace => {
-                    self.filter.pop();
-                }
-                KeyCode::Char(c) => self.filter.push(c),
-                _ => {}
-            }
-            return None;
-        }
+    /// An error is for the user to read.
+    pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Result<(), String> {
         if self.notes.press(key) {
-            return None;
+            return Ok(());
         }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
             KeyCode::Char('/') => self.is_typing = true,
-            KeyCode::Char('o') => return self.open_in_browser(news).err(),
-            KeyCode::Char('e') => return self.explain(news).err(),
+            KeyCode::Char('o') => return self.open_in_browser(news),
+            KeyCode::Char('e') => return self.explain(news),
             _ => {}
         }
-        None
+        Ok(())
+    }
+
+    pub fn type_in(&mut self, key: KeyCode) {
+        self.notes.reset();
+        match key {
+            KeyCode::Enter => self.is_typing = false,
+            KeyCode::Esc => self.clear_filter(),
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(c) => self.filter.push(c),
+            _ => {}
+        }
     }
 
     pub fn clear_filter(&mut self) {
@@ -168,12 +168,7 @@ impl ChangesView {
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, news: &News, spinner: &'static str) {
-        let sides = if area.width < SIDE_BY_SIDE {
-            Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
-        } else {
-            Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Min(20)])
-        };
-        let [left, right] = sides.areas(area);
+        let [left, right] = split(area, LIST_WIDTH);
         let shown = self.shown(news);
         let selected = self.selected(&shown);
         self.draw_list(frame, left, news, &shown, selected, spinner);
@@ -326,7 +321,7 @@ mod tests {
         let mut view = ChangesView::new(String::new());
         assert!(drawn(&mut view, &news).contains(" jq 1.8.1 → 1.8.2 · brew "));
 
-        view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut news);
+        view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut news).unwrap();
         install("1.8.2", "10.4.0");
         news.reload();
         let screen = drawn(&mut view, &news);

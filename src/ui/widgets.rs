@@ -2,7 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
@@ -10,10 +10,20 @@ use ratatui::widgets::{
 };
 
 /// The width below which two panes go one above the other.
-pub const SIDE_BY_SIDE: u16 = 84;
+const SIDE_BY_SIDE: u16 = 84;
 
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
+
+/// Room for a list, and for what is selected in it.
+pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
+    let sides = if area.width < SIDE_BY_SIDE {
+        Layout::vertical([Constraint::Percentage(40), Constraint::Min(3)])
+    } else {
+        Layout::horizontal([Constraint::Length(list_width), Constraint::Min(20)])
+    };
+    sides.areas(area)
+}
 
 /// A pane of text, and how far down it is scrolled.
 #[derive(Default)]
