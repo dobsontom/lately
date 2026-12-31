@@ -11,7 +11,11 @@ categories = ["command-line-utilities"]
 exclude = ["/.github", "/prek.toml", "/.editorconfig", "/.oxfmtrc.jsonc"]
 
 [dependencies]
+anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+glob = "0.3.4"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3", features = ["preserve_order"] }
 
 [lints.rust]
 unsafe_code = "forbid"
