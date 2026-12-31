@@ -9,7 +9,7 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::{List, ListItem, ListState};
 
-use super::widgets::{Hint, SELECTED, SIDE_BY_SIDE, TextPane, pane, row};
+use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, pane, row};
 use crate::history::Change;
 use crate::news::{Loading, News};
 use crate::notes::is_breaking;
@@ -229,14 +229,14 @@ impl ChangesView {
                 (summary, Some(new)) if summary.chars().count() > room => format!("→ {new}"),
                 (summary, _) => summary,
             };
-            rows.push(ListItem::new(row(icon, &change.name, &detail, width)));
+            rows.push(ListItem::new(row(icon, &change.name, &detail, width, Some(i) == selected)));
         }
         let title = match self.filter.as_str() {
             "" => "changes".to_string(),
             filter => format!("changes matching {filter}"),
         };
         // The padding keeps a day's heading in view with its first change.
-        let list = List::new(rows).block(pane(&title)).highlight_style(SELECTED).scroll_padding(1);
+        let list = List::new(rows).block(pane(&title)).scroll_padding(1);
         frame.render_stateful_widget(list, area, &mut self.list);
     }
 }

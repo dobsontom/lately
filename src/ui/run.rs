@@ -7,7 +7,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-use super::widgets::{Hint, SELECTED, SIDE_BY_SIDE, TextPane, pane, row};
+use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, pane, row};
 use crate::history::Change;
 use crate::news::News;
 use crate::report;
@@ -182,8 +182,9 @@ impl RunView {
     fn draw_steps(&mut self, frame: &mut Frame, area: Rect, spinner: &'static str) {
         let width = usize::from(area.width).saturating_sub(4);
         let changed = self.runner.jobs.iter().map(|job| job.changes.len()).sum();
-        let mut rows =
-            vec![ListItem::new(row(" ".into(), "summary", &count(changed), width).bold())];
+        let mut rows = vec![ListItem::new(
+            row(" ".into(), "summary", &count(changed), width, self.selected == 0).bold(),
+        )];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
                 State::Running if job.is_cancelling() => spinner.yellow(),
@@ -196,10 +197,11 @@ impl RunView {
                 (State::Waiting, names) => format!("after {} others", names.len()),
                 _ => format!("{} {}", count(job.changes.len()), duration(job.elapsed())),
             };
-            rows.push(ListItem::new(row(icon, &job.step.name, detail.trim(), width)));
+            let is_selected = self.selected_job() == Some(i);
+            rows.push(ListItem::new(row(icon, &job.step.name, detail.trim(), width, is_selected)));
         }
         self.list.select(Some(self.selected));
-        let list = List::new(rows).block(pane("steps")).highlight_style(SELECTED);
+        let list = List::new(rows).block(pane("steps"));
         frame.render_stateful_widget(list, area, &mut self.list);
     }
 
