@@ -109,7 +109,7 @@ fn is_version(word: &str) -> bool {
     !major.is_empty() && major.chars().all(|c| c.is_ascii_digit())
 }
 
-pub fn is_commit(version: &str) -> bool {
+fn is_commit(version: &str) -> bool {
     version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit())
 }
 

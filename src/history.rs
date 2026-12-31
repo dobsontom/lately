@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::versions::{Versions, is_commit};
+use crate::versions::Versions;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Change {
@@ -46,7 +46,8 @@ impl Change {
 }
 
 fn short(version: &str) -> &str {
-    if is_commit(version) { &version[..7] } else { version }
+    let is_commit = version.len() >= 40 && version.chars().all(|c| c.is_ascii_hexdigit());
+    if is_commit { &version[..7] } else { version }
 }
 
 /// The files kept between runs.
@@ -189,6 +190,12 @@ mod tests {
 
     fn versions(pairs: &[(&str, &str)]) -> Versions {
         pairs.iter().map(|&(name, version)| (name.into(), version.into())).collect()
+    }
+
+    #[test]
+    fn a_commit_is_cut_short_and_a_date_is_not() {
+        assert_eq!(short("f6a3e8d2c1b09f87e6d5c4b3a29180f7e6d5c4b3"), "f6a3e8d");
+        assert_eq!(short("20261106"), "20261106");
     }
 
     #[test]
