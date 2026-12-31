@@ -100,7 +100,7 @@ impl Job {
 pub struct Runner {
     pub jobs: Vec<Job>,
     /// Finds the jobs, which runs commands from the config and so can take a while.
-    finding: Option<JoinHandle<Vec<Job>>>,
+    finding: Vec<JoinHandle<Option<Job>>>,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
     is_detached: bool,
@@ -114,26 +114,19 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(config: &'static Config, store: &'static Store, is_detached: bool) -> Runner {
-        let logs = store.path("logs");
         let job = move |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
-            let mut job = Job::new(tool, command, logs.join(format!("{}.log", tool.name)));
+            let log = store.path("logs").join(format!("{}.log", tool.name));
+            let mut job = Job::new(tool, command, log);
             let follows =
                 |other: &&Tool| other.update.is_none() && other.after.contains(&tool.name);
             job.looks_at.extend(config.tools.iter().filter(follows));
             can_run.then_some(job)
         };
-        let finding = thread::spawn(move || {
-            thread::scope(|scope| {
-                let looks: Vec<_> =
-                    config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
-                looks.into_iter().filter_map(|look| look.join().expect("no panic")).collect()
-            })
-        });
         Runner {
             jobs: Vec::new(),
-            finding: Some(finding),
+            finding: config.tools.iter().map(|tool| thread::spawn(move || job(tool))).collect(),
             is_detached,
             elapsed: Duration::ZERO,
             last_tick: Instant::now(),
@@ -143,9 +136,8 @@ impl Runner {
     }
 
     fn wait_for_jobs(&mut self) {
-        if let Some(finding) = self.finding.take() {
-            self.jobs = finding.join().expect("no panic");
-        }
+        let found = self.finding.drain(..).filter_map(|look| look.join().expect("no panic"));
+        self.jobs.extend(found);
     }
 
     /// Runs a step that is not running, or all of them, and then the check, whose
@@ -213,7 +205,7 @@ impl Runner {
     /// Starts and ends steps. One whose tool is still being looked at waits, so
     /// what someone else changed since the last look is not put down to it.
     pub fn tick(&mut self, news: &mut News) {
-        if self.finding.as_ref().is_some_and(JoinHandle::is_finished) {
+        if self.finding.iter().all(JoinHandle::is_finished) {
             self.wait_for_jobs();
         }
         if !self.is_done() {

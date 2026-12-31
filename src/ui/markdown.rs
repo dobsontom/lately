@@ -15,22 +15,18 @@ const GITHUB: &str = "https://github.com/";
 pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
     let text = without_html(text);
     let mut is_code = false;
-    let is_prose = |line: &&str| {
-        is_code ^= is_fence(line);
-        !is_code
-    };
-    let levels = text.lines().filter(is_prose).filter_map(heading).map(|(level, _)| level);
-    let top_level = levels.min();
-    let mut lines = Vec::new();
-    let mut is_code = false;
-    let mut has_gap = true;
+    let mut parts = Vec::new();
     for raw in text.lines() {
         if is_fence(raw) {
             is_code = !is_code;
-            continue;
+        } else {
+            parts.push((raw, is_code, heading(raw).filter(|_| !is_code)));
         }
-        let line = shortened(&without_addresses(raw), home);
-        let heading = heading(&line).filter(|_| !is_code);
+    }
+    let top_level = parts.iter().filter_map(|(.., heading)| Some(heading.as_ref()?.0)).min();
+    let mut lines = Vec::new();
+    let mut has_gap = true;
+    for (raw, is_code, heading) in parts {
         let is_blank = raw.trim().is_empty();
         let is_gap = is_blank || heading.is_some();
         if is_gap && !has_gap {
@@ -50,7 +46,8 @@ pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
             Some(_) => Style::new().bold(),
             None => Style::new(),
         };
-        lines.extend(wrapped(heading.map_or(&line, |(_, words)| words), style, width));
+        let words = heading.map_or(raw, |(_, words)| words);
+        lines.extend(wrapped(&shortened(&without_addresses(words), home), style, width));
     }
     lines
 }

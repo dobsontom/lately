@@ -11,7 +11,7 @@ use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, spl
 use crate::news::News;
 use crate::report;
 use crate::runner::{Job, Runner, State};
-use crate::text::{duration, notice};
+use crate::text::duration;
 
 const LIST_WIDTH: u16 = 32;
 /// The end of a log is all that is drawn, since wrapping it costs time on every
@@ -148,11 +148,7 @@ impl RunView {
         let mut changes = report::change_lines(job.changes.iter().map(|&i| &news.items[i].change));
         changes.extend(report::suspect_lines(job));
         let log = job.log.all_lines().skip(job.log.lines.len().saturating_sub(LOG_LINES));
-        let coloured = |line: String| {
-            let colour = notice(&line).unwrap_or_default();
-            Line::from(line).fg(colour)
-        };
-        let log: Vec<Line> = log.map(coloured).collect();
+        let log: Vec<Line> = log.map(report::log_line).collect();
         if log.is_empty() {
             if changes.is_empty() {
                 changes.push(self.nothing_logged(i).into());

@@ -107,12 +107,8 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
 
 /// The end of a failed step's log, or the warnings in any other's.
 fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
-    let styled = |line: &String| {
-        let style = Style { fg: notice(line), ..Style::new() };
-        Line::from(Span::styled(line.clone(), style))
-    };
     if job.state != State::Failed {
-        return job.notices.iter().map(styled).collect();
+        return job.notices.iter().cloned().map(log_line).collect();
     }
     let log: Vec<String> = job.log.all_lines().filter(|line| !line.trim().is_empty()).collect();
     let hidden = log.len().saturating_sub(failure_lines);
@@ -123,9 +119,14 @@ fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'
             if width.is_none() { format!(" in {}", job.log.path.display()) } else { String::new() };
         lines.push(format!("… {hidden} earlier lines{place}").dim().into());
     }
-    lines.extend(log[hidden..].iter().map(styled));
+    lines.extend(log.into_iter().skip(hidden).map(log_line));
     lines.extend(suspect_lines(job));
     lines
+}
+
+pub fn log_line(line: String) -> Line<'static> {
+    let style = Style { fg: notice(&line), ..Style::new() };
+    Span::styled(line, style).into()
 }
 
 /// What a failed check might be down to.
