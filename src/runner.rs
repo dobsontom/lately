@@ -349,7 +349,10 @@ fn check(config: &Config) -> Option<Step> {
 }
 
 fn spawn(command: &str, log: &Path, is_detached: bool) -> std::io::Result<Child> {
-    let log = File::create(log)?;
+    File::create(log)?;
+    // Appending, or what a command writes by opening /dev/stderr again is
+    // written over by its next line.
+    let log = File::options().append(true).open(log)?;
     let mut command = shell::shell(command);
     command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     if is_detached {
@@ -385,6 +388,10 @@ impl Log {
     fn read_new(&mut self) {
         let mut new = Vec::new();
         let read = File::open(&self.path).and_then(|mut file| {
+            // On Linux, `>/dev/stderr` empties the log.
+            if file.metadata()?.len() < self.offset {
+                self.offset = 0;
+            }
             file.seek(SeekFrom::Start(self.offset))?;
             file.read_to_end(&mut new)
         });
@@ -494,6 +501,20 @@ mod tests {
         assert_eq!(sandbox.read("next"), "ran");
         let pid = sandbox.read("pid").parse().ok().and_then(Pid::from_raw).unwrap();
         assert!(rustix::process::test_kill_process(pid).is_err(), "it outlived its step");
+    }
+
+    #[test]
+    fn no_line_is_lost_when_a_command_opens_its_log_again() {
+        let sandbox = Sandbox::new();
+        let mut runner = sandbox.runner(
+            "[tool]\nupdate = 'echo a long first line; echo second >>/dev/stderr; echo third; \
+             until [ -e $D/seen ]; do sleep 0.01; done; echo hi >/dev/stderr; echo last'",
+        );
+        tick_until(&mut runner, |runner| runner.jobs[0].log.lines.len() == 3);
+        fs::write(sandbox.dir.path().join("seen"), "").unwrap();
+        tick_until(&mut runner, Runner::is_done);
+        let lines = &runner.jobs[0].log.lines;
+        assert_eq!(lines, &["a long first line", "second", "third", "hi", "last"]);
     }
 
     #[test]
