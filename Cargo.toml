@@ -8,7 +8,7 @@ license = "MIT"
 repository = "https://github.com/dobsontom/lately"
 keywords = ["changelog", "release-notes", "updates", "tui", "packages"]
 categories = ["command-line-utilities"]
-exclude = ["/.github", "/prek.toml", "/.editorconfig", "/.oxfmtrc.jsonc"]
+exclude = ["/.github", "/assets", "/prek.toml", "/.editorconfig", "/.oxfmtrc.jsonc"]
 
 [dependencies]
 anstream = "1.0.1"

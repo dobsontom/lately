@@ -3,8 +3,11 @@
 See what changed in the tools you've installed, and whether it matters to you.
 
 Lately follows the tools on your machine, whichever package manager they came from. It shows what
-has changed since you last looked, with the release notes alongside and breaking changes marked. It
-can run your updates too:
+has changed since you last looked, with the release notes alongside and breaking changes marked.
+
+![A list of changed tools by date, beside what bat's new release means for the user's config and its release notes](assets/changes.png)
+
+It can run your updates too:
 
 ```console
 $ lately update
@@ -44,6 +47,8 @@ the tools you use.
 
 The first run only records what you have, so changes appear from the second. You can start an update
 from `lately` too, in full or one step at a time. Press `?` for the keys.
+
+![An update part-way through, with two steps finished, one waiting, and the log of the one running](assets/update.png)
 
 Without a terminal, `lately` prints the changes you haven't read, and `lately NAME` prints the
 release notes for the last change to that package. `lately update` exits with 1 if anything failed.
