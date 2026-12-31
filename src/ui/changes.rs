@@ -181,9 +181,8 @@ impl ChangesView {
         lines.extend(match item.notes.get() {
             Some(Ok(notes)) => {
                 let kept = self.laid_out.take_if(|(of, at, _)| (*of, *at) == (i, width));
-                let laid_out =
-                    kept.unwrap_or_else(|| (i, width, markdown::lines(&notes.text, width)));
-                self.laid_out.insert(laid_out).2.clone()
+                let lay_out = || (i, width, markdown::lines(&notes.text, &notes.url, width));
+                self.laid_out.insert(kept.unwrap_or_else(lay_out)).2.clone()
             }
             Some(Err(error)) => error.lines().map(|line| line.to_string().dim().into()).collect(),
             None => vec!["fetching…".dim().into()],
@@ -248,7 +247,7 @@ fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
         }
         None => return Vec::new(),
         Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
-        Some(Ok(text)) => markdown::lines(text, inner),
+        Some(Ok(text)) => markdown::lines(text, "", inner),
     };
     let mut lines = vec!["What this means for your config".magenta().bold().into()];
     lines.extend(answer.into_iter().flat_map(|line| text::wrap(line, 0, inner)));

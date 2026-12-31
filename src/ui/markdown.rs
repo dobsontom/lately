@@ -6,9 +6,13 @@ use ratatui::text::{Line, Span};
 
 use crate::notes::{is_breaking, is_fence};
 use crate::text::{add, wrap};
+use crate::versions::short;
 
-/// Wraps by itself, since a paragraph cannot indent what it wraps.
-pub fn lines(text: &str, width: usize) -> Vec<Line<'static>> {
+const GITHUB: &str = "https://github.com/";
+
+/// Wraps by itself, since a paragraph cannot indent what it wraps. `home` is any
+/// address in the project's own repo.
+pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
     let text = without_html(text);
     let mut is_code = false;
     let is_prose = |line: &&str| {
@@ -25,7 +29,7 @@ pub fn lines(text: &str, width: usize) -> Vec<Line<'static>> {
             is_code = !is_code;
             continue;
         }
-        let line = without_addresses(raw);
+        let line = shortened(&without_addresses(raw), home);
         let heading = heading(&line).filter(|_| !is_code);
         let is_blank = raw.trim().is_empty();
         let is_gap = is_blank || heading.is_some();
@@ -107,6 +111,34 @@ fn without_addresses(line: &str) -> String {
     out
 }
 
+/// A line with its commits, pull requests, and issues as GitHub shows them.
+fn shortened(line: &str, home: &str) -> String {
+    let mut out = String::new();
+    for word in line.split_inclusive([' ', '(', '[']) {
+        let end = word.find(|c: char| !c.is_alphanumeric()).unwrap_or(word.len());
+        if end == 40 {
+            out += short(&word[..end]);
+            out += &word[end..];
+        } else if let Some((repo, number, rest)) = issue(word) {
+            let is_own = format!("{home}/").starts_with(&format!("{GITHUB}{repo}/"));
+            out += &[if is_own { "" } else { repo }, "#", number, rest].concat();
+        } else {
+            out += word;
+        }
+    }
+    out
+}
+
+/// The repo and number in the address of an issue or a pull request, and what
+/// follows it. None for one that goes on to a comment or a file.
+fn issue(word: &str) -> Option<(&str, &str, &str)> {
+    let path = word.strip_prefix(GITHUB)?;
+    let (repo, rest) = path.split_once("/pull/").or_else(|| path.split_once("/issues/"))?;
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = &rest[..rest.len() - after.len()];
+    (!number.is_empty() && !after.starts_with(['/', '#', '?'])).then_some((repo, number, after))
+}
+
 /// Its level and its words.
 fn heading(line: &str) -> Option<(usize, &str)> {
     let words = line.trim_start_matches('#');
@@ -162,7 +194,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str, width: usize) -> Vec<String> {
-        lines(text, width).iter().map(|line| line.to_string().trim_end().to_string()).collect()
+        lines(text, "", width).iter().map(|line| line.to_string().trim_end().to_string()).collect()
     }
 
     #[test]
@@ -189,6 +221,27 @@ mod tests {
     }
 
     #[test]
+    fn commits_and_pull_requests_read_as_they_do_on_github() {
+        let drawn = |line| lines(line, "https://github.com/sharkdp/fd/releases", 90)[0].to_string();
+        for (line, expected) in [
+            ("* Fix by @a in https://github.com/sharkdp/fd/pull/12", "• Fix by @a in #12"),
+            ("(https://github.com/rust-lang/rust/issues/3).", "(rust-lang/rust#3)."),
+            ("see https://github.com/sharkdp/fd-find/pull/4, too", "see sharkdp/fd-find#4, too"),
+            ("- 320ddbe98865ead8df01936bdd0b46cb8707b3ea Fix", "• 320ddbe Fix"),
+        ] {
+            assert_eq!(drawn(line), expected);
+        }
+        for whole in [
+            "https://github.com/sharkdp/fd/pull/12#issuecomment-6614402698",
+            "https://github.com/sharkdp/fd/compare/v10.3.0...v10.4.0",
+            "https://github.com/sharkdp/fd/issues/new",
+            "1c01b578b5bd3f23b7de5a4b41936cde20fb16ff16a03e63266317ac1eb821e0  fd.tar.gz",
+        ] {
+            assert_eq!(drawn(whole), whole);
+        }
+    }
+
+    #[test]
     fn what_is_wrapped_lines_up_with_the_words_of_its_bullet() {
         let text = "- one two three\n  * four five six\n10. seven eight\n  nine ten eleven";
         let wrapped = [
@@ -207,7 +260,7 @@ mod tests {
 
     #[test]
     fn code_and_bold_text_lose_their_marks_and_keep_their_style_when_wrapped() {
-        let lines = lines("use `git push` or **not**", 8);
+        let lines = lines("use `git push` or **not**", "", 8);
         let spans: Vec<_> = lines.iter().flat_map(|line| &line.spans).collect();
         for styled in ["git ".cyan(), "push".cyan(), "not".bold()] {
             assert!(spans.contains(&&styled), "{styled:?} is not in {spans:?}");
