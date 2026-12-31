@@ -159,9 +159,9 @@ impl Runner {
     fn reset(&mut self, i: usize) {
         let job = &mut self.jobs[i];
         *job = Job {
+            looks_at: mem::take(&mut job.looks_at),
             state: State::Waiting,
             changes: mem::take(&mut job.changes),
-            looks_at: mem::take(&mut job.looks_at),
             ..Job::new(job.tool, job.command, job.log.path.clone())
         };
     }

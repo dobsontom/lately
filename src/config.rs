@@ -103,8 +103,8 @@ impl Config {
         if let Some(command) = &config.settings.check {
             config.tools.push(Tool {
                 name: "health check".into(),
-                about: Some("whether things still work".into()),
                 update: Some(command.clone()),
+                about: Some("whether things still work".into()),
                 after: config.tools.iter().map(|tool| tool.name.clone()).collect(),
                 can_cancel: true,
                 is_check: true,
