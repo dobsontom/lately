@@ -9,7 +9,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Tool;
@@ -64,10 +64,10 @@ fn cache_file(tool: &Tool, change: &Change) -> PathBuf {
 }
 
 fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
-    let mut notes = match (&change.new, versions::clone(tool, &change.name)) {
-        (None, _) => bail!("this was removed"),
-        (Some(_), Some(clone)) => from_clone(&clone, change)?,
-        (Some(new), None) => from_project(tool, change, new)?,
+    let new = change.new.as_deref().context("this was removed")?;
+    let mut notes = match versions::clone(tool, &change.name) {
+        Some(clone) => from_clone(&clone, change, new)?,
+        None => from_project(tool, change, new)?,
     };
     if notes.text.len() > MAX_LENGTH {
         notes.text.truncate(notes.text.floor_char_boundary(MAX_LENGTH));
@@ -76,9 +76,8 @@ fn fetch(tool: &Tool, change: &Change) -> Result<Notes> {
     Ok(notes)
 }
 
-fn from_clone(clone: &Path, change: &Change) -> Result<Notes> {
+fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<Notes> {
     let git = |args: &[&str]| shell::git(clone, args);
-    let new = change.new.as_deref().unwrap_or("HEAD");
     let text = match &change.old {
         Some(old) => git(&["log", "--format=%s", &format!("{old}..{new}")])?,
         None => git(&["log", "--format=%s", "-1", new])?,
@@ -93,21 +92,19 @@ fn from_clone(clone: &Path, change: &Change) -> Result<Notes> {
     Ok(Notes { text, url })
 }
 
-fn from_project(tool: &Tool, change: &Change, new: &str) -> Result<Notes> {
+fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<Notes> {
     let repo = repo(tool, &change.name)?;
-    let new = Version::parse(new);
+    let new = Version::parse(installed);
     let old = change.old.as_deref().map(Version::parse);
     if old.as_ref().is_some_and(|old| old >= &new) {
         bail!("this is not a newer version, so there is nothing new to read");
     }
     let tags = repo.tags()?;
-    let tags = Tags::between(&tags, &change.name, old.as_ref(), &new).with_context(|| {
-        format!("{} has no tag for {}", repo.url(), change.new.as_deref().unwrap_or_default())
-    })?;
+    let tags = Tags::between(&tags, &change.name, old.as_ref(), &new)
+        .with_context(|| format!("{} has no tag for {installed}", repo.url()))?;
 
     if let Some(path) = tool.changelog(&change.name) {
-        let version = change.new.as_deref().unwrap_or_default().split('_').next();
-        let path = path.replace("{version}", version.unwrap_or_default());
+        let path = path.replace("{version}", &tags.new[prefix(tags.new).len()..]);
         let text = repo.file(tags.new, &path)?;
         let url = format!("{}/blob/{}/{path}", repo.url(), tags.new);
         // One that covers a single version has nothing to cut.
@@ -116,23 +113,22 @@ fn from_project(tool: &Tool, change: &Change, new: &str) -> Result<Notes> {
     }
 
     let releases = tags.releases(&repo)?;
-    let written = releases.iter().any(|release| letters(body(release)) >= ENOUGH);
-    if !written && let Some(notes) = from_changelog(&repo, &tags, old.as_ref(), &new)? {
-        return Ok(notes);
-    }
     let section =
         |release: &Release| format!("# {}\n\n{}\n\n", release.tag_name, body(release).trim());
     let mut text: String = releases.iter().filter(|r| letters(body(r)) > 0).map(section).collect();
-    if !written && let Some(old) = tags.old {
-        text += &repo.commits(old, tags.new)?.join("\n");
+    let mut url = format!("{}/releases", repo.url());
+    if !releases.iter().any(|release| letters(body(release)) >= ENOUGH) {
+        if let Some(notes) = from_changelog(&repo, &tags, old.as_ref(), &new)? {
+            return Ok(notes);
+        }
+        if let Some(old) = tags.old {
+            text += &repo.commits(old, tags.new)?.join("\n");
+            url = format!("{}/compare/{old}...{}", repo.url(), tags.new);
+        }
     }
     if text.trim().is_empty() {
         bail!("{} says nothing about {}", repo.url(), tags.new);
     }
-    let url = match tags.old {
-        Some(old) if !written => format!("{}/compare/{old}...{}", repo.url(), tags.new),
-        _ => format!("{}/releases", repo.url()),
-    };
     Ok(Notes { text: text.replace('\r', ""), url })
 }
 
@@ -141,16 +137,18 @@ fn repo(tool: &Tool, package: &str) -> Result<Repo> {
         format!("[{}] has no `source` to say where its release notes are", tool.name)
     })?;
     let source = shell::fill(source, package)?;
-    if !source.starts_with("https://") {
-        let printed = shell::capture(&mut shell::shell(&source))?;
-        return Repo::mentioned_in(&printed, package)
-            .ok_or_else(|| anyhow!("no GitHub repo in what `{source}` printed"));
-    }
-    if let Some(repo) = Repo::mentioned_in(&source, package) {
-        return Ok(repo);
-    }
-    Repo::mentioned_in(&github::get(&source)?, package)
-        .ok_or_else(|| anyhow!("no GitHub repo at {source}"))
+    let is_address =
+        |text: &str| text.starts_with("https://") && !text.contains(char::is_whitespace);
+    let found = if is_address(&source) {
+        source.clone()
+    } else {
+        shell::capture(&mut shell::shell(&source))?.trim().to_string()
+    };
+    let repo = match Repo::mentioned_in(&found, package) {
+        None if is_address(&found) => Repo::mentioned_in(&github::get(&found)?, package),
+        repo => repo,
+    };
+    repo.with_context(|| format!("`{source}` leads to no GitHub repo"))
 }
 
 fn from_changelog(
