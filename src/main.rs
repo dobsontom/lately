@@ -101,7 +101,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         thread::sleep(Duration::from_millis(20));
     }
     println!();
-    report::print_lines(&report::run_lines(&runner, &news, FAILURE_LINES, usize::MAX));
+    report::print_lines(&report::run_lines(&runner, &news, FAILURE_LINES, None));
     report::print_lines(&[report::verdict(&runner)]);
     runner.passed()
 }

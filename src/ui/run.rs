@@ -158,7 +158,7 @@ impl RunView {
         let log: Vec<String> = job.log.all_lines().collect();
         let log: Vec<Line> = log[log.len().saturating_sub(LOG_LINES)..]
             .iter()
-            .map(|line| report::log_line(line.clone()))
+            .map(|line| Line::styled(line.clone(), report::log_style(line)))
             .collect();
         if log.is_empty() && job.changes.is_empty() {
             let lines = self.nothing_logged(i, news);
@@ -204,7 +204,7 @@ impl RunView {
     }
 
     fn summary(&self, news: &News, width: usize) -> Vec<Line<'static>> {
-        let lines = report::run_lines(&self.runner, news, FAILURE_LINES, width);
+        let lines = report::run_lines(&self.runner, news, FAILURE_LINES, Some(width));
         if !lines.is_empty() {
             return lines;
         }

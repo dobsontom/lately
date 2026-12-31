@@ -103,7 +103,7 @@ impl App {
             }
             return Ok(true);
         };
-        report::print_lines(&report::run_lines(runner, &self.news, FAILURE_LINES, usize::MAX));
+        report::print_lines(&report::run_lines(runner, &self.news, FAILURE_LINES, None));
         for job in runner.jobs.iter().filter(|job| !job.state.is_over()) {
             println!("{} is still running: {}", job.step.name, job.log.path.display());
         }

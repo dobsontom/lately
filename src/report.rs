@@ -1,9 +1,9 @@
 //! What an update did, as lines for the interface, the terminal, or a pipe.
 
-use std::env;
 use std::io::{IsTerminal, stdout};
 
-use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::backend::IntoCrossterm;
+use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::history::Change;
@@ -20,11 +20,11 @@ pub fn icon(state: State) -> Span<'static> {
     }
 }
 
-pub fn log_line(text: String) -> Line<'static> {
-    match notice(&text) {
-        Some(Notice::Error) => text.red().into(),
-        Some(Notice::Warning) => text.yellow().into(),
-        None => text.into(),
+pub fn log_style(line: &str) -> Style {
+    match notice(line) {
+        Some(Notice::Error) => Style::new().red(),
+        Some(Notice::Warning) => Style::new().yellow(),
+        None => Style::new(),
     }
 }
 
@@ -59,10 +59,11 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
 }
 
 /// The end of a failed step's log, or the warnings in any other's.
-fn from_log(job: &Job, failure_lines: usize, width: usize) -> Vec<Line<'static>> {
+fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
     let styled = |line: &String| {
-        let style = log_line(line.clone()).spans[0].style;
-        wrap(line, width).into_iter().map(move |part| Line::from(Span::styled(part, style)))
+        let style = log_style(line);
+        let parts = wrap(line, width.unwrap_or(usize::MAX));
+        parts.into_iter().map(move |part| Line::from(Span::styled(part, style)))
     };
     if job.state != State::Failed {
         return job.notices.iter().flat_map(styled).collect();
@@ -72,11 +73,8 @@ fn from_log(job: &Job, failure_lines: usize, width: usize) -> Vec<Line<'static>>
     let mut lines = Vec::new();
     if hidden > 0 {
         // Only outside the interface, which has the whole log a key away.
-        let place = if width == usize::MAX {
-            format!(" in {}", job.log.path.display())
-        } else {
-            String::new()
-        };
+        let place =
+            if width.is_none() { format!(" in {}", job.log.path.display()) } else { String::new() };
         lines.push(format!("… {hidden} earlier lines{place}").dim().into());
     }
     lines.extend(log[hidden..].iter().flat_map(styled));
@@ -119,7 +117,7 @@ pub fn run_lines(
     runner: &Runner,
     news: &News,
     failure_lines: usize,
-    width: usize,
+    width: Option<usize>,
 ) -> Vec<Line<'static>> {
     let over = || runner.jobs.iter().filter(|job| job.state.is_over());
     let is_breaking = |change| news.position(change).is_some_and(|i| news.items[i].is_breaking());
@@ -129,7 +127,7 @@ pub fn run_lines(
     let steps = over().map(|job| &job.step.name);
     let names = steps.chain(changes.iter().map(|(change, _)| &change.name));
     let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
-    let room = width.saturating_sub(if width == usize::MAX { 0 } else { name_width + 4 });
+    let room = width.map(|width| width.saturating_sub(name_width + 4));
     let attention: Vec<(&Job, Vec<Line>)> = over()
         .map(|job| {
             let mut lines: Vec<Line> = outcome(job).into_iter().collect();
@@ -201,40 +199,13 @@ pub fn next_step(runner: &Runner) -> Option<Span<'static>> {
 }
 
 pub fn print_lines(lines: &[Line]) {
-    let no_colour = env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
-    let colour = stdout().is_terminal() && !no_colour;
     for line in lines {
-        println!("{}", to_ansi(line, colour));
-    }
-}
-
-fn to_ansi(line: &Line, colour: bool) -> String {
-    let mut out = String::new();
-    for span in &line.spans {
-        let codes = if colour { codes(span.style) } else { String::new() };
-        if codes.is_empty() {
-            out += &span.content;
+        if stdout().is_terminal() {
+            let spans = line.spans.iter();
+            let styled = spans.map(|span| span.style.into_crossterm().apply(&span.content));
+            println!("{}", styled.map(|span| span.to_string()).collect::<String>());
         } else {
-            out += &["\x1b[", &codes, "m", &span.content, "\x1b[0m"].concat();
+            println!("{}", line.to_string().trim_end());
         }
     }
-    out.trim_end().to_string()
-}
-
-fn codes(style: Style) -> String {
-    let mut codes = Vec::new();
-    if style.add_modifier.contains(Modifier::BOLD) {
-        codes.push("1");
-    }
-    if style.add_modifier.contains(Modifier::DIM) {
-        codes.push("2");
-    }
-    match style.fg {
-        Some(Color::Red) => codes.push("31"),
-        Some(Color::Green) => codes.push("32"),
-        Some(Color::Yellow) => codes.push("33"),
-        Some(Color::Cyan) => codes.push("36"),
-        _ => {}
-    }
-    codes.join(";")
 }
