@@ -16,23 +16,16 @@ $ lately update
 
 ## Features
 
-- Follows anything that can list its versions, such as a package manager or a single tool, and
-  folders of Git clones, such as plugins. Each takes a line or two of config, and none is built in.
-- Sees every change, whether you made it, another program did, or the tool updated itself.
+- Follows anything that can list its versions, and folders of Git clones, such as plugins. It sees
+  every change, whether you made it, another program did, or the tool updated itself.
 - Finds the release notes for every version in between, from the project's GitHub releases, its
   changelog, or its commits.
-- Runs your updates side by side, in the order you need, and shows each one's log as it goes. You
-  can cancel a step or run it again.
-- Can check that things still work after an update, and list what has changed since they last did.
+- Runs updates side by side, in the order you need, and can check that things still work afterwards.
 - Can ask a language model what in the notes affects your own config.
 
-## Requirements
-
-- Linux or macOS.
-- Git.
-- Rust 1.91 or later, to build it.
-
 ## Installation
+
+Lately runs on Linux and macOS. It needs Git, and Rust 1.91 or later to build it.
 
 ```sh
 cargo install --git https://github.com/dobsontom/lately
@@ -126,6 +119,14 @@ notes, the files under `config` that are named after the tool, and the lines aro
 it in the rest. Files Git doesn't track are never sent, as that is where secrets tend to be. Nothing
 is sent until you press `e`.
 
+## Files
+
+Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each update, and the
+release notes it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+and `XDG_CACHE_HOME`.
+
+## Troubleshooting
+
 ### Updates that need a password
 
 Updates have no terminal to ask for one on, so `sudo` fails straight away if it needs a password.
@@ -137,12 +138,6 @@ run it yourself. Lately still sees what changed.
 GitHub allows 60 requests an hour without a token. Lately uses the one in `GITHUB_TOKEN` or
 `GH_TOKEN`, or the [GitHub CLI](https://cli.github.com)'s if you're signed in to it, and sends it
 only to GitHub's API.
-
-## Files
-
-Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each update, and the
-release notes it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
-and `XDG_CACHE_HOME`.
 
 ## Development
 
