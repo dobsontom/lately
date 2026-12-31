@@ -50,6 +50,9 @@ pub struct Tool {
     /// An address, or a command printing one, that leads to a package's GitHub
     /// repo, with `{name}` for the package.
     pub source: Option<String>,
+    /// The file in a package's repo to read for release notes, with `{version}`
+    /// for the new version.
+    pub changelog: Option<String>,
     /// A command that updates everything the tool has.
     pub update: Option<String>,
     /// The tools whose updates have to be over before this one's starts.
@@ -66,10 +69,8 @@ pub struct Tool {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Package {
-    /// In place of the tool's.
+    /// These two in place of the tool's.
     pub source: Option<String>,
-    /// The file in its repo to read for release notes, with `{version}` for the
-    /// new version.
     pub changelog: Option<String>,
     /// What the user's config calls it, where that is not its name.
     pub config_name: Option<String>,
@@ -87,7 +88,8 @@ impl Tool {
     }
 
     pub fn changelog(&self, package: &str) -> Option<&str> {
-        self.package.get(package)?.changelog.as_deref()
+        let own = self.package.get(package).and_then(|package| package.changelog.as_deref());
+        own.or(self.changelog.as_deref())
     }
 
     pub fn config_name(&self, package: &str) -> Option<&str> {

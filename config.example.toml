@@ -2,7 +2,7 @@
 # Any that a machine doesn't have are skipped, so one file can serve several.
 
 [brew]
-versions = "brew list --versions $(brew leaves --installed-on-request)"
+versions = "brew list --versions $(brew list --installed-on-request)"
 source = "brew info --json=v2 {name}"
 update = "brew update && brew upgrade"
 can_cancel = false

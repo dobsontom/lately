@@ -75,6 +75,7 @@ Commands run with `sh`, from the config's own folder. A tool that isn't installe
 | `versions`   | a command that lists what is installed                                           |
 | `clones`     | a glob, or a list of them, matching Git clones to follow by commit               |
 | `source`     | an address, or a command that prints one, leading to a package's GitHub repo     |
+| `changelog`  | the file in that repo with the release notes, if they aren't found without it    |
 | `update`     | a command that updates everything the tool has                                   |
 | `after`      | the tools whose updates have to finish before this one's starts                  |
 | `can_cancel` | `false` if the update isn't safe to stop half way                                |
@@ -87,6 +88,9 @@ only a version, as many tools do for `--version`.
 `source` has `{name}` replaced by the package's name. What it leads to doesn't have to be a GitHub
 page. A registry's JSON works, for instance, since Lately looks for GitHub addresses in it.
 
+Lately looks for a changelog itself where a project's releases say too little. Set `changelog` for
+one it can't find, with `{version}` for the new version if each has a file of its own.
+
 ### Exceptions for a package
 
 ```toml
@@ -94,11 +98,10 @@ page. A registry's JSON works, for instance, since Lately looks for GitHub addre
 package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
 ```
 
-| Option        | Set it to                                                                         |
-| ------------- | --------------------------------------------------------------------------------- |
-| `source`      | where to look for this package's repo, in place of the tool's `source`            |
-| `changelog`   | the file in its repo with the release notes, with `{version}` for the new version |
-| `config_name` | what your config calls it, if that isn't its name                                 |
+| Option                | Set it to                                           |
+| --------------------- | --------------------------------------------------- |
+| `source`, `changelog` | what to use for this package in place of the tool's |
+| `config_name`         | what your config calls it, if that isn't its name   |
 
 ### Settings
 
