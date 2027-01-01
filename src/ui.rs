@@ -5,6 +5,7 @@ mod widgets;
 
 use std::io;
 use std::mem;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -80,7 +81,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(news: News, runner: Runner, filter: String) -> App {
+    pub fn new(news: News, mut runner: Runner, filter: String, starter: Option<PathBuf>) -> App {
+        runner.refusal = starter.map(|config| {
+            let config = config.display();
+            format!("read your new config, then reopen lately to run its updates: {config}")
+        });
         let view = if runner.is_done() { View::Changes } else { View::Run };
         App {
             news,
@@ -179,9 +184,6 @@ impl App {
                 self.changes.filter.clear();
                 self.changes.selected = Some(change);
                 self.show(View::Changes);
-            }
-            (KeyCode::Char('u' | 'r'), View::Run) if self.quit == Quit::Stopping => {
-                return Err("stopping, so nothing more is started".into());
             }
             (_, View::Run) => return self.run.press(key),
             (KeyCode::Tab | KeyCode::BackTab, View::Changes) => self.show(View::Run),
@@ -378,7 +380,7 @@ mod tests {
     use std::{fs, thread};
 
     /// Opened on the change from jq 1 to 2, with an update to 3 to run.
-    fn opened(dir: &Path) -> App {
+    fn opened(dir: &Path, starter: Option<PathBuf>) -> App {
         let list = dir.join("list");
         let list = list.display();
         let config = format!("[brew]\nversions = 'cat {list}'\nupdate = 'echo jq 3 > {list}'");
@@ -388,8 +390,12 @@ mod tests {
             fs::write(dir.join("list"), version).unwrap();
             News::load(config, store).wait();
         }
-        let mut app =
-            App::new(News::load(config, store), Runner::new(config, store, true), String::new());
+        let mut app = App::new(
+            News::load(config, store),
+            Runner::new(config, store, true),
+            String::new(),
+            starter,
+        );
         until(&mut app, |app| app.has_updates() && !app.news.is_looking());
         app
     }
@@ -410,7 +416,7 @@ mod tests {
         let config = Box::leak(Box::default());
         let runner = Runner::new(config, store, true);
         let news = News::load(config, store);
-        let mut app = App::new(news, runner, String::new());
+        let mut app = App::new(news, runner, String::new(), None);
         let mut press = |key: KeyCode| {
             app.press(key.into());
             (app.footer(80).to_string(), app.quit == Quit::Now)
@@ -426,7 +432,7 @@ mod tests {
     #[test]
     fn what_an_update_changed_is_unread_until_it_is_on_screen() {
         let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path());
+        let mut app = opened(dir.path(), None);
         let unread = |app: &App| {
             app.news.save_read().unwrap();
             News::load(app.news.config, app.news.store).unread().len()
@@ -440,5 +446,17 @@ mod tests {
         app.press(KeyCode::Tab.into());
         app.tick();
         assert_eq!(unread(&app), 0);
+    }
+
+    #[test]
+    fn nothing_runs_from_a_config_nobody_has_read() {
+        let [u, j, r] = ['u', 'j', 'r'].map(KeyCode::Char);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), Some("lately/config.toml".into()));
+        for key in [u, KeyCode::Tab, j, u, r] {
+            app.press(key.into());
+        }
+        assert!(app.view == View::Run && !app.run.runner.has_run());
+        assert!(app.footer(80).to_string().contains("run its updates: lately/config.toml"));
     }
 }

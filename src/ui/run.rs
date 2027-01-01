@@ -102,7 +102,8 @@ impl RunView {
         let job = self.selected_job().map(|i| &self.runner.jobs[i]);
         match job {
             Some(job) if job.can_cancel() => hints.push(("x", "cancel")),
-            Some(job) if job.state == State::Idle => hints.push(("r", "run this step")),
+            _ if self.runner.refusal.is_some() => {}
+            Some(job) if job.state == State::Idle => hints.push(("r", "run step")),
             Some(job) if job.state.is_over() => hints.push(("r", "run again")),
             _ => {}
         }

@@ -89,6 +89,8 @@ impl Job {
 
 pub struct Runner {
     pub jobs: Vec<Job>,
+    /// Why no step can start, such as a config that nobody has read.
+    pub refusal: Option<String>,
     /// In threads, since finding the jobs runs commands from the config.
     finding: Vec<JoinHandle<Option<Job>>>,
     /// Whether steps are cut off from the terminal. Off when there is no
@@ -115,6 +117,7 @@ impl Runner {
         };
         Runner {
             jobs: Vec::new(),
+            refusal: None,
             finding: config.tools.iter().map(|tool| thread::spawn(move || job(tool))).collect(),
             is_detached,
             elapsed: Duration::ZERO,
@@ -131,6 +134,9 @@ impl Runner {
 
     /// The check runs after any step, since each can change its answer.
     pub fn run(&mut self, step: Option<usize>) -> Result<()> {
+        if let Some(refusal) = &self.refusal {
+            bail!("{refusal}");
+        }
         self.wait_for_jobs();
         if self.jobs.is_empty() {
             bail!("nothing in the config has an `update` that can run here");
@@ -176,6 +182,7 @@ impl Runner {
     }
 
     pub fn cancel_all(&mut self) {
+        self.refusal = Some("stopping, so nothing more can start".into());
         for i in 0..self.jobs.len() {
             self.cancel(i);
         }

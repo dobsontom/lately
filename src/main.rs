@@ -64,7 +64,8 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<bool> {
     let is_update = matches!(cli.command, Some(Action::Update));
     let path = cli.config.clone().unwrap_or_else(paths::config_file);
-    if cli.config.is_none() && write_starter(&path)? {
+    let is_starter = cli.config.is_none() && write_starter(&path)?;
+    if is_starter {
         eprintln!("wrote {} to start from", path.display());
         if is_update {
             bail!("read it through before running the updates in it");
@@ -84,7 +85,8 @@ fn run(cli: Cli) -> Result<bool> {
     }
     let news = News::load(config, store);
     if is_interactive {
-        return ui::App::new(news, runner, cli.name.unwrap_or_default()).open();
+        let starter = is_starter.then_some(path);
+        return ui::App::new(news, runner, cli.name.unwrap_or_default(), starter).open();
     }
     Ok(update_plainly(news, runner))
 }
