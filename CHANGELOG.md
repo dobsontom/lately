@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.3.0](https://github.com/dobsontom/lately/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* add up and upgrade as other names for update ([5db45d2](https://github.com/dobsontom/lately/commit/5db45d2bea9e2b1297bfa90be6c089a805f1654b))
+* check changes against your config with c or C instead of e, and keep the answers ([912e9c4](https://github.com/dobsontom/lately/commit/912e9c45465c883031af97d40dba0d0687a5851a))
+* lay out commit lists and nested bullets in the release notes ([bc1f582](https://github.com/dobsontom/lately/commit/bc1f582ab491a63d3635f27b167b698f49de44ae))
+* let u, g, G, enter, and esc work in both views ([3d9b406](https://github.com/dobsontom/lately/commit/3d9b4062b2aaf20228d1eed10aa552265b7b1a19))
+* list only the latest changes, and show older ones with m ([a742937](https://github.com/dobsontom/lately/commit/a7429379422d425a13947f7d37a368b44ae2505e))
+* mark backward-incompatible changes as breaking ([6ea4bcb](https://github.com/dobsontom/lately/commit/6ea4bcb09bbac629db2d5298b04411cbd162bd1d))
+* open logs and release notes in your editor with e ([a6a4fc2](https://github.com/dobsontom/lately/commit/a6a4fc2a3f08a92a4270e39f7ccf7553fd61e810))
+* read changelogs in more places and formats ([6237b37](https://github.com/dobsontom/lately/commit/6237b376daf5e374a082ec178ce73f327910d4e6))
+* show in the title when an update is running ([90f8fc0](https://github.com/dobsontom/lately/commit/90f8fc05de2b6c44ccc4098945bc348cc7d63040))
+* use clearer marks, wording, and help ([523f324](https://github.com/dobsontom/lately/commit/523f3243c7743dc131add058326089ea4b246020))
+
+
+### Bug Fixes
+
+* credit a step only with the changes it made ([77c7be6](https://github.com/dobsontom/lately/commit/77c7be6c3f8c31edf148d4db0cc062ee57237f8a))
+* ignore colours in what commands in the config print ([1303320](https://github.com/dobsontom/lately/commit/130332064bb5596cf73dc11adc4cfc9332f68ce5))
+* keep changes marked as new until they have been on screen ([a60d7e5](https://github.com/dobsontom/lately/commit/a60d7e519d7555de8f4387baa9cf8635d821b772))
+* keep notes whole past a line that starts with an issue number ([e87a638](https://github.com/dobsontom/lately/commit/e87a6383d30510e6432dfbc873c6659637d8fb8c))
+* run nothing from a new config until it has been read ([8293460](https://github.com/dobsontom/lately/commit/82934607dd419713b4e5c3e2695d286c1d8ff0a0))
+* use a package's own tags in a repo it shares ([15930c9](https://github.com/dobsontom/lately/commit/15930c909f6863630787883d3258e4c13fa84624))
+
+
+### Performance Improvements
+
+* show the update tab from the first screen ([7af9097](https://github.com/dobsontom/lately/commit/7af909742386bdff7229c78fb6d7e1599d35c36c))
+
 ## [0.2.0](https://github.com/dobsontom/lately/compare/v0.1.0...v0.2.0) (2027-01-01)
 
 
