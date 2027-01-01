@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Tool;
+use crate::text::count;
 use crate::versions::{self, Versions, short};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,8 +34,7 @@ impl Change {
 
     pub fn summary(&self) -> String {
         match self.commits {
-            Some(1) => "1 commit".into(),
-            Some(count) => format!("{count} commits"),
+            Some(commits) => count(commits, "commit"),
             None => self.versions(),
         }
     }
@@ -104,23 +104,35 @@ impl Store {
             .collect()
     }
 
-    pub fn seen(&self) -> Option<Timestamp> {
-        fs::read_to_string(self.dir.join("seen")).ok()?.trim().parse().ok()
+    /// The time of the first change in the last batch to be seen.
+    pub fn latest(&self) -> Option<Timestamp> {
+        self.time("latest")
     }
 
-    pub fn mark_seen(&self, time: Timestamp) -> Result<()> {
-        let path = self.dir.join("seen");
-        fs::write(&path, format!("{time}\n"))
-            .with_context(|| format!("could not write {}", path.display()))
+    pub fn seen(&self) -> Option<Timestamp> {
+        self.time("seen")
+    }
+
+    pub fn mark_seen(&self, from: Timestamp, to: Timestamp) -> Result<()> {
+        self.mark("latest", from)?;
+        self.mark("seen", to)
     }
 
     pub fn checked(&self) -> Option<Timestamp> {
-        fs::read_to_string(self.dir.join("checked")).ok()?.trim().parse().ok()
+        self.time("checked")
     }
 
     pub fn mark_checked(&self) -> Result<()> {
-        let path = self.dir.join("checked");
-        fs::write(&path, format!("{}\n", Timestamp::now()))
+        self.mark("checked", Timestamp::now())
+    }
+
+    fn time(&self, name: &str) -> Option<Timestamp> {
+        fs::read_to_string(self.dir.join(name)).ok()?.trim().parse().ok()
+    }
+
+    fn mark(&self, name: &str, time: Timestamp) -> Result<()> {
+        let path = self.dir.join(name);
+        fs::write(&path, format!("{time}\n"))
             .with_context(|| format!("could not write {}", path.display()))
     }
 }

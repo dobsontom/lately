@@ -42,6 +42,7 @@ const HELP: &[Hint] = &[
     ("^d/^u", "scroll by half a page"),
     ("g/G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),
+    ("m", "show more (older changes), or show less"),
     ("e", "open the text in your editor, to search or copy it"),
     ("c", "check if the selected change affects your config"),
     ("C", "check every unchecked change in the list"),

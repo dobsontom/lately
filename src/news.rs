@@ -83,6 +83,7 @@ pub struct News {
     pub failures: BTreeMap<&'static str, String>,
     /// Oldest first, so a place in it holds while more arrive.
     pub items: Vec<Item>,
+    first_latest: usize,
     first_unread: usize,
     read: usize,
     /// All that have been asked about since the last time none were waiting.
@@ -99,13 +100,15 @@ impl News {
             looking: Vec::new(),
             failures: BTreeMap::new(),
             items: Vec::new(),
+            first_latest: 0,
             first_unread: 0,
             read: 0,
             explained: Vec::new(),
             to_explain: Vec::new(),
         };
         news.reload();
-        let seen = store.seen();
+        let (latest, seen) = (store.latest(), store.seen());
+        news.first_latest = news.items.partition_point(|item| Some(item.change.time) < latest);
         news.first_unread = news.items.partition_point(|item| Some(item.change.time) <= seen);
         config.tools.iter().for_each(|tool| news.look_at(tool));
         news
@@ -173,6 +176,12 @@ impl News {
         self.first_unread..self.items.len()
     }
 
+    /// The unread ones or, if there are none, the last batch to be read.
+    pub fn latest(&self) -> Range<usize> {
+        let unread = self.unread();
+        if unread.is_empty() { self.first_latest..self.first_unread } else { unread }
+    }
+
     /// Only for while they are on screen, since more can arrive at other times.
     pub fn read(&mut self) {
         self.read = self.items.len();
@@ -180,7 +189,8 @@ impl News {
 
     pub fn save_read(&self) -> Result<()> {
         let read = self.items.get(self.first_unread..self.read).unwrap_or_default();
-        read.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
+        let (Some(first), Some(last)) = (read.first(), read.last()) else { return Ok(()) };
+        self.store.mark_seen(first.change.time, last.change.time)
     }
 
     fn ahead(&self) -> impl Iterator<Item = usize> {

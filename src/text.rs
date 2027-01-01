@@ -57,6 +57,10 @@ pub fn add(line: &mut Line, text: &str, style: Style) {
     }
 }
 
+pub fn count(number: usize, what: &str) -> String {
+    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
+}
+
 pub fn duration(time: Duration) -> String {
     let tenths = time.as_millis() / 100;
     match tenths {

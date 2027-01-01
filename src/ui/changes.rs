@@ -24,6 +24,9 @@ const REST: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub struct ChangesView {
+    pub filter: String,
+    /// The oldest change to keep listed, as newer ones arrive or a filter is cleared.
+    oldest: Option<usize>,
     pub selected: Option<usize>,
     open: Option<usize>,
     moved: Option<Instant>,
@@ -32,7 +35,6 @@ pub struct ChangesView {
     /// Kept between frames, since the longest notes take a few milliseconds to lay
     /// out.
     laid_out: Option<(usize, usize, Vec<Line<'static>>)>,
-    pub filter: String,
 }
 
 impl ChangesView {
@@ -50,7 +52,14 @@ impl ChangesView {
         let matches = |change: &Change| {
             change.name.to_lowercase().contains(&filter) || change.tool.to_lowercase() == filter
         };
-        (0..news.items.len()).rev().filter(|&i| matches(&news.items[i].change)).collect()
+        let listed = self.hidden(news)..news.items.len();
+        listed.rev().filter(|&i| matches(&news.items[i].change)).collect()
+    }
+
+    /// How many older changes are left out. A filter looks through them all.
+    fn hidden(&self, news: &News) -> usize {
+        let older = if self.filter.is_empty() { news.latest().start } else { 0 };
+        self.oldest.map_or(older, |oldest| oldest.min(older))
     }
 
     pub fn tick(&mut self, news: &mut News) {
@@ -75,6 +84,9 @@ impl ChangesView {
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
             KeyCode::Char('c') => return self.explain(news),
             KeyCode::Char('C') => return self.explain_all(news),
+            KeyCode::Char('m') if self.filter.is_empty() => {
+                self.oldest = (self.hidden(news) > 0).then_some(0);
+            }
             KeyCode::Char('o') => return self.open_in_browser(news),
             _ => {}
         }
@@ -86,6 +98,7 @@ impl ChangesView {
         let (shown, selected) = (self.shown(news), self.selected(news));
         let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
         self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
+        self.oldest = self.oldest.into_iter().chain(self.selected).min();
     }
 
     fn explain(&mut self, news: &mut News) -> Result<(), String> {
@@ -182,6 +195,9 @@ impl ChangesView {
                 hints.push(("C", "check all"));
             }
         }
+        if self.filter.is_empty() && news.latest().start > 0 {
+            hints.push(("m", if self.hidden(news) > 0 { "show more" } else { "show less" }));
+        }
         if !self.filter.is_empty() {
             hints.push(("esc", "clear filter"));
         }
@@ -227,8 +243,11 @@ impl ChangesView {
         for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
-            let is_new = news.unread().contains(&i);
-            let its_section = if is_new { "new".into() } else { text::age(change.time) };
+            let its_section = match () {
+                () if !news.latest().contains(&i) => text::age(change.time),
+                () if news.unread().is_empty() => "latest".into(),
+                () => "new".into(),
+            };
             if its_section != section {
                 if !rows.is_empty() {
                     rows.push(Line::default());
@@ -260,6 +279,14 @@ impl ChangesView {
             let mut line = row(check, &change.name, &detail.dim(), width.saturating_sub(1));
             line.spans.insert(0, breaking);
             rows.push(line);
+        }
+        let hidden = self.hidden(news);
+        if hidden > 0 {
+            let (section, does) = (text::count(hidden, "older change"), " show more");
+            let room = width.saturating_sub(2 + section.len() + does.len());
+            let key = format!("{:>room$}", "m").magenta();
+            let closed = Line::from(vec!["▸ ".into(), section.bold(), key, does.dim()]);
+            rows.extend([Line::default(), closed]);
         }
         let title = match self.filter.as_str() {
             "" => "changes".to_string(),
@@ -314,25 +341,70 @@ mod tests {
         terminal.backend().to_string()
     }
 
+    fn install(store: &Store, jq: &str, fd: &str) {
+        let brew = &Config::parse("[brew]\nversions = 'true'").unwrap().tools[0];
+        let versions = [("jq", jq), ("fd", fd)].map(|(n, v)| (n.to_string(), v.to_string()));
+        store.record(brew, &versions.into()).unwrap();
+    }
+
+    fn look(store: &'static Store) {
+        let mut news = News::load(Box::leak(Box::default()), store);
+        news.read();
+        news.save_read().unwrap();
+    }
+
     #[test]
     fn a_selected_change_stays_open_while_newer_ones_arrive() {
         let dir = tempfile::tempdir().unwrap();
         let store: &Store = Box::leak(Box::new(Store::open(dir.path().into()).unwrap()));
-        let brew = &Config::parse("[brew]\nversions = 'true'").unwrap().tools[0];
-        let install = |jq: &str, fd: &str| {
-            let versions = [("jq", jq), ("fd", fd)].map(|(n, v)| (n.to_string(), v.to_string()));
-            store.record(brew, &versions.into()).unwrap();
-        };
-        install("1.8.0", "10.3.0");
-        install("1.8.1", "10.3.0");
-        install("1.8.2", "10.3.0");
+        install(store, "1.8.0", "10.3.0");
+        install(store, "1.8.1", "10.3.0");
+        install(store, "1.8.2", "10.3.0");
+        look(store);
         let mut news = News::load(Box::leak(Box::default()), store);
         let mut view = ChangesView::default();
         assert!(drawn(&mut view, &news).contains(" jq 1.8.1 → 1.8.2 · brew "));
 
-        view.press(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE), &mut news).unwrap();
-        install("1.8.2", "10.4.0");
+        view.press(KeyCode::Char('j').into(), &mut news).unwrap();
+        install(store, "1.8.2", "10.4.0");
         news.reload();
+        let screen = drawn(&mut view, &news);
+        assert!(screen.contains(" jq 1.8.0 → 1.8.1 · brew "), "{screen}");
+        assert!(screen.contains("10.3.0 → 10.4.0"), "{screen}");
+    }
+
+    #[test]
+    fn only_the_latest_changes_are_listed_until_older_ones_are_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let store: &Store = Box::leak(Box::new(Store::open(dir.path().into()).unwrap()));
+        let opened = || News::load(Box::leak(Box::default()), store);
+        install(store, "1.8.0", "10.3.0");
+        install(store, "1.8.1", "10.3.0");
+        look(store);
+        install(store, "1.8.1", "10.4.0");
+
+        let only_fd = |heading: &str| {
+            let screen = drawn(&mut ChangesView::default(), &opened());
+            assert!(screen.contains(heading) && screen.contains("10.3.0 → 10.4.0"), "{screen}");
+            assert!(screen.contains("▸ 1 older change ") && !screen.contains("1.8.1"), "{screen}");
+        };
+        only_fd("│ new ");
+        look(store);
+        only_fd("│ latest ");
+        look(store);
+        only_fd("│ latest ");
+
+        let mut news = opened();
+        let mut view = ChangesView::default();
+        view.press(KeyCode::Char('m').into(), &mut news).unwrap();
+        let screen = drawn(&mut view, &news);
+        assert!(screen.contains("10.4.0") && screen.contains("1.8.0 → 1.8.1"), "{screen}");
+
+        let mut view = ChangesView::new("jq".into());
+        let screen = drawn(&mut view, &news);
+        assert!(screen.contains("1.8.0 → 1.8.1"), "{screen}");
+        view.press(KeyCode::Char('j').into(), &mut news).unwrap();
+        view.filter.clear();
         let screen = drawn(&mut view, &news);
         assert!(screen.contains(" jq 1.8.0 → 1.8.1 · brew "), "{screen}");
         assert!(screen.contains("10.3.0 → 10.4.0"), "{screen}");
