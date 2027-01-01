@@ -96,6 +96,11 @@ versions = "~/.deno/bin/deno -V"
 source = "https://github.com/denoland/deno"
 update = "~/.deno/bin/deno upgrade"
 
+[opencode]
+versions = "~/.opencode/bin/opencode --version"
+source = "https://github.com/anomalyco/opencode"
+update = "~/.opencode/bin/opencode upgrade"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
