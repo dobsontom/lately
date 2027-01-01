@@ -41,8 +41,8 @@ impl RunView {
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),
             (KeyCode::Up | KeyCode::Char('k'), _) => self.select(self.selected.saturating_sub(1)),
-            (KeyCode::Char('u'), _) if self.runner.is_done() => return self.run(None),
-            (KeyCode::Char('u'), _) => return Err("an update is still running".into()),
+            (KeyCode::Home | KeyCode::Char('g'), _) => self.select(0),
+            (KeyCode::End | KeyCode::Char('G'), _) => self.select(usize::MAX),
             (KeyCode::Char('r'), Some((i, job))) if job.state.is_over() => {
                 return self.run(Some(i));
             }
@@ -67,7 +67,7 @@ impl RunView {
         self.text.reset();
     }
 
-    fn run(&mut self, step: Option<usize>) -> Result<(), String> {
+    pub fn run(&mut self, step: Option<usize>) -> Result<(), String> {
         self.runner.run(step).map_err(|error| format!("{error:#}"))
     }
 
@@ -122,9 +122,6 @@ impl RunView {
             Some(job) if job.state == State::Idle => hints.push(("r", "run step")),
             Some(job) if job.state.is_over() => hints.push(("r", "run again")),
             _ => {}
-        }
-        if self.runner.is_done() {
-            hints.push(("u", "update all"));
         }
         if self.change_to_open(news).is_some() {
             hints.push(("enter", "read release notes"));

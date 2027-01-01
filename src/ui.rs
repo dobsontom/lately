@@ -40,7 +40,7 @@ const HELP: &[Hint] = &[
     ("j/k", "select, or scroll the text once inside it"),
     ("l/h", "move into the text beside the list, and back"),
     ("^d/^u", "scroll by half a page"),
-    ("g/G", "scroll to the top or the end"),
+    ("g/G", "go to the top or bottom"),
     ("o", "open the release notes in a browser"),
     ("m", "show more (older changes), or show less"),
     ("e", "open the text in your editor, to search or copy it"),
@@ -187,7 +187,12 @@ impl App {
     }
 
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
+        let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match (key.code, self.view) {
+            (KeyCode::Char(_), View::Run) if is_ctrl => return self.run.press(key),
+            (KeyCode::Char(_), View::Changes) if is_ctrl => {
+                return self.changes.press(key, &mut self.news);
+            }
             (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
             (KeyCode::Char('e'), View::Run) => {
                 self.to_edit = Some((".log", self.run.text(&self.news)?));
@@ -195,18 +200,27 @@ impl App {
             (KeyCode::Char('e'), View::Changes) => {
                 self.to_edit = Some((".md", self.changes.text(&self.news)?));
             }
+            (KeyCode::Char('u'), _) => {
+                if self.run.runner.is_done() {
+                    self.run.run(None)?;
+                } else if self.view == View::Run {
+                    return Err("an update is still running".into());
+                }
+                self.show(View::Run);
+            }
             (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
             (KeyCode::Enter, View::Run) => {
                 let change = self.run.change_to_open(&self.news);
-                let change = change.ok_or("nothing has changed here")?;
-                self.changes.filter.clear();
-                self.changes.selected = Some(change);
+                self.changes.open(change.ok_or("nothing has changed here")?);
                 self.show(View::Changes);
             }
             (_, View::Run) => return self.run.press(key),
             (KeyCode::Tab | KeyCode::BackTab, View::Changes) => self.show(View::Run),
-            (KeyCode::Esc, View::Changes) if self.changes.filter.is_empty() => self.show(View::Run),
-            (KeyCode::Esc, View::Changes) => self.changes.filter.clear(),
+            (KeyCode::Esc, View::Changes) => {
+                if !self.changes.step_back() && self.run.runner.has_run() {
+                    self.show(View::Run);
+                }
+            }
             (KeyCode::Char('/'), View::Changes) => self.prompt = Prompt::Filter,
             (_, View::Changes) => return self.changes.press(key, &mut self.news),
         }
@@ -377,6 +391,10 @@ impl App {
             View::Run => self.run.hints(&self.news),
             View::Changes => self.changes.hints(&self.news),
         };
+        let runner = &self.run.runner;
+        if runner.refusal.is_none() && self.has_updates() && runner.is_done() {
+            hints.insert(0, ("u", "update all"));
+        }
         if self.has_updates() {
             let other = match self.view {
                 View::Run => "changes",
@@ -489,7 +507,6 @@ mod tests {
             app.news.save_read().unwrap();
             News::load(app.news.config, app.news.store).unread().len()
         };
-        app.press(KeyCode::Tab.into());
         app.press(KeyCode::Char('u').into());
         until(&mut app, |app| app.run.runner.is_done());
         app.tick();
@@ -501,8 +518,19 @@ mod tests {
     }
 
     #[test]
-    fn nothing_runs_from_a_config_nobody_has_read() {
+    fn only_a_plain_key_updates_and_not_from_a_config_nobody_has_read() {
         let [u, j, r] = ['u', 'j', 'r'].map(KeyCode::Char);
+        for key in [u, r] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), None);
+            app.press(KeyCode::Tab.into());
+            app.press(j.into());
+            app.press(KeyEvent::new(key, KeyModifiers::CONTROL));
+            assert!(!app.run.runner.has_run(), "ctrl with {key}");
+            app.press(key.into());
+            assert!(app.run.runner.has_run(), "{key}");
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), Some("lately/config.toml".into()));
         for key in [u, KeyCode::Tab, j, u, r] {
@@ -510,5 +538,29 @@ mod tests {
         }
         assert!(app.view == View::Run && !app.run.runner.has_run());
         assert!(app.footer(80).to_string().contains("run its updates: lately/config.toml"));
+    }
+
+    #[test]
+    fn esc_goes_back_one_step_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        app.press(KeyCode::Esc.into());
+        assert!(app.view == View::Changes, "there is no update to go back to");
+
+        app.press(KeyCode::Char('u').into());
+        until(&mut app, |app| app.run.runner.is_done());
+        let [slash, j] = ['/', 'j'].map(KeyCode::Char);
+        for key in [KeyCode::Enter, slash, j, KeyCode::Enter, KeyCode::Enter] {
+            app.press(key.into());
+        }
+        let clears_next = |app: &App| app.footer(200).to_string().contains("esc clear filter");
+        assert!(!clears_next(&app), "it is in the text, so esc leaves that first");
+        let mut back = || {
+            app.press(KeyCode::Esc.into());
+            (clears_next(&app), app.changes.filter.clone(), app.view == View::Changes)
+        };
+        assert_eq!(back(), (true, "j".into(), true));
+        assert_eq!(back(), (false, String::new(), true));
+        assert_eq!(back(), (false, String::new(), false));
     }
 }

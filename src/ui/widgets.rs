@@ -32,20 +32,22 @@ impl TextPane {
         let to = match key.code {
             KeyCode::Char('d') if ctrl => self.at.saturating_add(self.height / 2),
             KeyCode::Char('u') if ctrl => self.at.saturating_sub(self.height / 2),
+            // Taken, or it would do what the letter does by itself.
+            KeyCode::Char(_) if ctrl => return true,
             KeyCode::PageDown => self.at.saturating_add(self.height),
             KeyCode::PageUp => self.at.saturating_sub(self.height),
             KeyCode::Down | KeyCode::Char('j') if self.is_focused => self.at.saturating_add(1),
             KeyCode::Up | KeyCode::Char('k') if self.is_focused => self.at.saturating_sub(1),
-            KeyCode::Right | KeyCode::Char('l') => {
+            KeyCode::Right | KeyCode::Enter | KeyCode::Char('l') => {
                 self.is_focused = true;
                 return true;
             }
-            KeyCode::Left | KeyCode::Char('h') => {
+            KeyCode::Left | KeyCode::Esc | KeyCode::Char('h') => {
                 self.is_focused = false;
                 return true;
             }
-            KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => u16::MAX,
+            KeyCode::Home | KeyCode::Char('g') if self.is_focused => 0,
+            KeyCode::End | KeyCode::Char('G') if self.is_focused => u16::MAX,
             _ => return false,
         };
         self.scroll = Some(to);

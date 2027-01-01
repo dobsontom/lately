@@ -1,3 +1,4 @@
+use std::mem;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,7 @@ pub struct ChangesView {
     pub filter: String,
     /// The oldest change to keep listed, as newer ones arrive or a filter is cleared.
     oldest: Option<usize>,
-    pub selected: Option<usize>,
+    selected: Option<usize>,
     open: Option<usize>,
     moved: Option<Instant>,
     list: ListState,
@@ -82,6 +83,8 @@ impl ChangesView {
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
+            KeyCode::Home | KeyCode::Char('g') => self.select_by(isize::MIN, news),
+            KeyCode::End | KeyCode::Char('G') => self.select_by(isize::MAX, news),
             KeyCode::Char('c') => return self.explain(news),
             KeyCode::Char('C') => return self.explain_all(news),
             KeyCode::Char('m') if self.filter.is_empty() => {
@@ -97,7 +100,8 @@ impl ChangesView {
         self.moved = Some(Instant::now());
         let (shown, selected) = (self.shown(news), self.selected(news));
         let at = shown.iter().position(|&i| Some(i) == selected).unwrap_or(0);
-        self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
+        let to = at.saturating_add_signed(by).min(shown.len().saturating_sub(1));
+        self.selected = shown.get(to).copied().or(selected);
         self.oldest = self.oldest.into_iter().chain(self.selected).min();
     }
 
@@ -158,6 +162,17 @@ impl ChangesView {
         })
     }
 
+    /// Whether there was anything to leave before the list itself.
+    pub fn step_back(&mut self) -> bool {
+        mem::take(&mut self.notes.is_focused) || !mem::take(&mut self.filter).is_empty()
+    }
+
+    pub fn open(&mut self, change: usize) {
+        self.selected = Some(change);
+        self.filter.clear();
+        self.notes.is_focused = false;
+    }
+
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
         self.moved = Some(Instant::now());
         match key.code {
@@ -198,7 +213,7 @@ impl ChangesView {
         if self.filter.is_empty() && news.latest().start > 0 {
             hints.push(("m", if self.hidden(news) > 0 { "show more" } else { "show less" }));
         }
-        if !self.filter.is_empty() {
+        if !self.filter.is_empty() && !self.notes.is_focused {
             hints.push(("esc", "clear filter"));
         }
         if selected.is_some() {
@@ -403,8 +418,8 @@ mod tests {
         let mut view = ChangesView::new("jq".into());
         let screen = drawn(&mut view, &news);
         assert!(screen.contains("1.8.0 → 1.8.1"), "{screen}");
-        view.press(KeyCode::Char('j').into(), &mut news).unwrap();
-        view.filter.clear();
+        view.press(KeyCode::Char('G').into(), &mut news).unwrap();
+        view.step_back();
         let screen = drawn(&mut view, &news);
         assert!(screen.contains(" jq 1.8.0 → 1.8.1 · brew "), "{screen}");
         assert!(screen.contains("10.3.0 → 10.4.0"), "{screen}");
