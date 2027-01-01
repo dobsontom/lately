@@ -11,7 +11,7 @@ you what changed beside the release notes.
 Press <kbd>c</kbd>, and a language model of your choice checks them against your own config, and
 tells you what to change:
 
-![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.svg)
+![Twelve tools updating side by side, then the release notes for what changed, and what they mean for the user's config](assets/demo.svg)
 
 [Installation](#installation) • [Usage](#usage) • [Configuration](#configuration)
 
@@ -44,8 +44,9 @@ You can also build it with `cargo install lately`, which needs Rust 1.91 or late
 with `cargo binstall lately`. Each [release](https://github.com/dobsontom/lately/releases/latest)
 has the binaries too, and a script that installs the right one.
 
-Start with `lately`. It writes a config for you to read through and edit, and records the versions
-you have, so that it can show what changes from then on.
+Start with `lately`. It writes a config that covers Homebrew, Cargo, npm, uv, GitHub CLI extensions,
+and tmux plugins, for you to read through and edit. It also records the versions you have, so that
+it can show what changes from then on.
 
 ## Usage
 
@@ -86,6 +87,11 @@ update = "brew upgrade"
 
 [tmux-plugins]
 clones = "~/.tmux/plugins/*"
+
+[dbeaver]
+versions = "dpkg-query --show dbeaver-ce"
+source = "https://github.com/dbeaver/dbeaver"
+update = "./update-dbeaver.sh"
 ```
 
 Commands run with `sh`, from the config's own folder. A tool that isn't installed is skipped.
@@ -144,9 +150,18 @@ The `[settings]` table is for everything that isn't about one tool:
 
 ![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.svg)
 
-With both `explain` and `config` set, press <kbd>c</kbd> to check whether the open release notes
-affect you, or <kbd>Shift</kbd>+<kbd>C</kbd> to check all those in the list that you haven't checked
-yet, newest first. Press <kbd>m</kbd> first to include older ones, or quit to stop.
+Set the command for your language model, and the folder your config is in, which has to be in a Git
+repo:
+
+```toml
+[settings]
+explain = "claude --print"
+config = "~/dotfiles"
+```
+
+Then press <kbd>c</kbd> to check whether the open release notes affect you, or
+<kbd>Shift</kbd>+<kbd>C</kbd> to check all those in the list that you haven't checked yet, newest
+first. Press <kbd>m</kbd> first to include older ones, or quit to stop.
 
 Each check searches `config` for the package's name, or its `config_name`, as a whole word and
 without an ending such as `-nightly`. It sends the `explain` command:
