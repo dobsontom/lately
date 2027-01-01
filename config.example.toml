@@ -24,6 +24,12 @@ after = "brew"
 update = '''npm ls --global --depth=0 --parseable | sed -n 's|.*/node_modules/||p' |
   grep -vx npm | xargs -r npm update --global'''
 
+[pipx]
+versions = "pipx list --short 2>/dev/null"
+source = "https://pypi.org/pypi/{name}/json"
+after = "brew"
+update = "pipx upgrade-all"
+
 [uv]
 versions = "uv tool list 2>/dev/null"
 source = "https://pypi.org/pypi/{name}/json"
