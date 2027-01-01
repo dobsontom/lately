@@ -49,6 +49,12 @@ source = "https://github.com/{name}"
 after = "brew"
 update = "gh extension upgrade --all"
 
+[nvim-plugins]
+when = "test -d ~/.local/share/nvim/lazy"
+clones = "~/.local/share/nvim/lazy/*"
+after = "brew"
+update = "nvim --headless '+Lazy! update' +qa"
+
 [tmux-plugins]
 clones = "~/.tmux/plugins/*"
 update = "~/.tmux/plugins/tpm/bin/update_plugins all"
