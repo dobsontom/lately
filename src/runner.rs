@@ -196,6 +196,8 @@ impl Runner {
             match job.state {
                 State::Running => self.poll(i, news),
                 State::Waiting if !job.is_looking(news) && self.waits_for(i).is_empty() => {
+                    // Another lately can have recorded changes since.
+                    news.reload();
                     self.start(i, news.items.len());
                 }
                 _ => {}
@@ -473,6 +475,20 @@ mod tests {
         assert_eq!(changes(&runner.jobs[0], &news), ["jq 2 → 3"]);
         let all: Vec<_> = news.store.history().iter().map(Change::versions).collect();
         assert!(all.contains(&"1 → 2".to_string()), "{all:?}");
+    }
+
+    #[test]
+    fn a_step_is_not_credited_with_what_another_look_recorded_before_it_ran() {
+        let sandbox = Sandbox::new();
+        let list = sandbox.dir.path().join("list");
+        fs::write(&list, "jq 1\n").unwrap();
+        let (mut runner, mut news) =
+            sandbox.runner("[tool]\nversions = 'cat $D/list'\nupdate = 'echo jq 3 >$D/list'");
+        news.wait();
+        fs::write(&list, "jq 2\n").unwrap();
+        News::load(news.config, news.store).wait();
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        assert_eq!(changes(&runner.jobs[0], &news), ["jq 2 → 3"]);
     }
 
     #[test]
