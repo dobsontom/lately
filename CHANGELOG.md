@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0](https://github.com/dobsontom/lately/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* add up and upgrade as other names for update ([5db45d2](https://github.com/dobsontom/lately/commit/5db45d2bea9e2b1297bfa90be6c089a805f1654b))
+* check changes against your config with c or C instead of e, and keep the answers ([912e9c4](https://github.com/dobsontom/lately/commit/912e9c45465c883031af97d40dba0d0687a5851a))
+* lay out commit lists and nested bullets in the release notes ([bc1f582](https://github.com/dobsontom/lately/commit/bc1f582ab491a63d3635f27b167b698f49de44ae))
+* let u, g, G, enter, and esc work in both views ([3d9b406](https://github.com/dobsontom/lately/commit/3d9b4062b2aaf20228d1eed10aa552265b7b1a19))
+* list only the latest changes, and show older ones with m ([a742937](https://github.com/dobsontom/lately/commit/a7429379422d425a13947f7d37a368b44ae2505e))
+* open logs and release notes in your editor with e ([a6a4fc2](https://github.com/dobsontom/lately/commit/a6a4fc2a3f08a92a4270e39f7ccf7553fd61e810))
+* show in the title when an update is running ([90f8fc0](https://github.com/dobsontom/lately/commit/90f8fc05de2b6c44ccc4098945bc348cc7d63040))
+* use clearer marks, wording, and help ([523f324](https://github.com/dobsontom/lately/commit/523f3243c7743dc131add058326089ea4b246020))
+
+
+### Bug Fixes
+
+* keep changes marked as new until they have been on screen ([a60d7e5](https://github.com/dobsontom/lately/commit/a60d7e519d7555de8f4387baa9cf8635d821b772))
+* run nothing from a new config until it has been read ([8293460](https://github.com/dobsontom/lately/commit/82934607dd419713b4e5c3e2695d286c1d8ff0a0))
+
 ## [0.2.0](https://github.com/dobsontom/lately/compare/v0.1.0...v0.2.0) (2027-01-01)
 
 
