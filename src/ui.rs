@@ -223,7 +223,10 @@ impl App {
         frame.render_widget(self.header(), header);
         frame.render_widget(self.tabs().right_aligned(), header);
         match self.view {
-            _ if self.prompt == Prompt::Help => self.draw_help(frame, body),
+            _ if self.prompt == Prompt::Help => {
+                let block = pane("help", true);
+                frame.render_widget(Paragraph::new(self.help()).block(block), body);
+            }
             View::Run => self.run.draw(frame, body, &self.news),
             View::Changes if self.news.items.is_empty() => self.draw_welcome(frame, body),
             View::Changes => self.changes.draw(frame, body, &self.news),
@@ -234,7 +237,7 @@ impl App {
     fn height(&self, width: u16) -> u16 {
         let most = self.news.config.settings.height.unwrap_or(50);
         let lines = match self.view {
-            _ if self.prompt == Prompt::Help => self.keys().count(),
+            _ if self.prompt == Prompt::Help => self.help().len(),
             View::Run => self.run.height(&self.news, width),
             View::Changes => return most,
         };
@@ -280,17 +283,22 @@ impl App {
         Line::from(spans)
     }
 
-    fn draw_help(&self, frame: &mut Frame, area: Rect) {
-        let lines: Vec<Line> = self
-            .keys()
-            .map(|(key, does)| Line::from(vec![format!("{key:<8}").cyan(), (*does).into()]))
-            .collect();
-        frame.render_widget(Paragraph::new(lines).block(pane("keys", false)), area);
-    }
-
-    fn keys(&self) -> impl Iterator<Item = &'static Hint> {
+    fn help(&self) -> Vec<Line<'static>> {
+        let line = |mark: Span, does: &'static str| {
+            let mark = Span::styled(format!("{:<8}", mark.content), mark.style);
+            Line::from(vec![mark, does.into()])
+        };
         let run = if self.has_updates() { RUN_HELP } else { &[] };
-        run.iter().chain(HELP)
+        let keys = run.iter().chain(HELP);
+        let mut lines = vec!["keys".bold().into()];
+        lines.extend(keys.map(|(key, does)| line(key.magenta(), does)));
+        lines.extend([
+            Line::default(),
+            "symbols".bold().into(),
+            line("!".yellow().bold(), "a likely breaking change, or a step's warning"),
+            line("✦".magenta(), "a change with an answer about your config"),
+        ]);
+        lines
     }
 
     fn draw_welcome(&self, frame: &mut Frame, area: Rect) {

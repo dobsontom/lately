@@ -44,8 +44,8 @@ has the binaries too, and a script that installs the right one.
 | `lately update` | runs your updates, and shows what they changed              |
 
 The first run writes a config to start from, and records what you have. Changes appear from the
-second. You can start an update from `lately` too, in full or one step at a time. Press `?` for the
-keys.
+second. You can start an update from `lately` too, in full or one step at a time. Press `?` for what
+the keys and symbols mean.
 
 An update leaves a summary behind when you close it:
 
