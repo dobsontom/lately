@@ -51,7 +51,7 @@ An update leaves a summary behind when you close it:
 
 ```console
 $ lately update
-! neovim  0.12.7 → 0.13.0   breaking change
+! neovim  0.12.7 → 0.13.0  breaking change
   jq      1.8.1 → 1.8.2
   ruff    0.15.0 → 0.15.1
 ✓ 3 updated · 2.0s · lately for details

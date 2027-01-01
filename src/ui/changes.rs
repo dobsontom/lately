@@ -215,7 +215,7 @@ impl ChangesView {
                 }
                 (summary, _) => summary,
             };
-            rows.push(row(icon, &change.name, &detail, width));
+            rows.push(row(icon, &change.name, &detail.dim(), width));
         }
         let title = match self.filter.as_str() {
             "" => "changes".to_string(),

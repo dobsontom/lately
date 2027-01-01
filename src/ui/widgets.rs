@@ -128,11 +128,11 @@ pub fn list(
         .highlight_style(selected.not_dim())
 }
 
-pub fn row(icon: Span<'static>, name: &str, detail: &str, width: usize) -> Line<'static> {
+pub fn row(icon: Span<'static>, name: &str, detail: &Span, width: usize) -> Line<'static> {
     let name = format!(" {name:.0$}", width.saturating_sub(2));
     let room = width.saturating_sub(1 + name.chars().count());
-    let detail = format!("{detail:>room$.0$}", room.saturating_sub(1));
-    Line::from(vec![icon, name.into(), detail.dim()])
+    let text = format!("{:>room$.1$}", detail.content, room.saturating_sub(1));
+    Line::from(vec![icon, name.into(), Span::styled(text, detail.style)])
 }
 
 /// Turned by the clock, so all of them turn together.

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 use crate::config::{Config, Tool};
-use crate::history::{Change, Store};
+use crate::history::Store;
 use crate::log::Log;
 use crate::news::News;
 use crate::text::notice;
@@ -46,9 +46,9 @@ pub struct Job {
     pub state: State,
     pub log: Log,
     pub notices: Vec<String>,
-    pub suspects: Vec<Change>,
     since: usize,
     pub changes: Vec<usize>,
+    pub suspects: Vec<usize>,
     started: Instant,
     pub elapsed: Duration,
     child: Option<Child>,
@@ -66,9 +66,9 @@ impl Job {
             state: State::Idle,
             log: Log::new(log),
             notices: Vec::new(),
-            suspects: Vec::new(),
             since: 0,
             changes: Vec::new(),
+            suspects: Vec::new(),
             started: Instant::now(),
             elapsed: Duration::ZERO,
             child: None,
@@ -288,8 +288,8 @@ impl Runner {
                 job.notices.push(format!("warning: {error:#}"));
             }
         } else if let Some(checked) = news.store.checked() {
-            let changes = news.items.iter().map(|item| &item.change);
-            job.suspects = changes.filter(|change| change.time > checked).cloned().collect();
+            let is_later = |&i: &usize| news.items[i].change.time > checked;
+            job.suspects = (0..news.items.len()).filter(is_later).collect();
         }
     }
 
@@ -329,6 +329,7 @@ fn spawn(command: &str, log: &Path, is_detached: bool) -> io::Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::Change;
     use tempfile::TempDir;
 
     struct Sandbox {
@@ -559,11 +560,8 @@ mod tests {
             let (mut runner, mut news) = sandbox.runner(config);
             tick_until(&mut runner, &mut news, Runner::is_done);
             let check = runner.jobs.pop().unwrap();
-            check
-                .suspects
-                .iter()
-                .map(|c| format!("{} {}", c.name, c.versions()))
-                .collect::<Vec<_>>()
+            let suspects = check.suspects.iter().map(|&i| &news.items[i].change);
+            suspects.map(|c| format!("{} {}", c.name, c.versions())).collect::<Vec<_>>()
         };
         fs::write(&list, "jq 1\nfd 1\n").unwrap();
         assert_eq!(suspects_after("jq 2\nfd 1\n"), [] as [&str; 0]);

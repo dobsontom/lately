@@ -6,8 +6,7 @@ use ratatui::backend::IntoCrossterm;
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
-use crate::history::Change;
-use crate::news::News;
+use crate::news::{Item, News};
 use crate::runner::{Job, Runner, State};
 use crate::text::{duration, notice, wrap};
 
@@ -53,38 +52,24 @@ pub fn run_lines(
     width: Option<usize>,
 ) -> Vec<Line<'static>> {
     let jobs = &runner.jobs;
-    let changes = jobs.iter().flat_map(|job| &job.changes).map(|&i| &news.items[i]);
-    let mut changes: Vec<_> = changes.map(|item| (item.is_breaking(), &item.change)).collect();
-    changes.sort_by_key(|(is_breaking, _)| !is_breaking);
+    let changes: Vec<_> = jobs.iter().flat_map(|job| job.changes.iter().copied()).collect();
     let names = jobs.iter().map(|job| &job.tool.name);
-    let names = names.chain(changes.iter().map(|(_, change)| &change.name));
+    let names = names.chain(changes.iter().map(|&i| &news.items[i].change.name));
     let name_width = names.map(|name| name.chars().count()).max().unwrap_or(0);
-    let label = |mark: Span<'static>, name: &str| {
-        vec![mark, " ".into(), format!("{name:<name_width$}  ").bold()]
-    };
 
     let mut lines = Vec::new();
     for job in jobs {
-        let about = outcome(job).into_iter().chain(from_log(job, failure_lines, width));
+        let about = outcome(job).into_iter().chain(from_log(job, news, failure_lines, width));
         for (i, line) in about.enumerate() {
-            let label = match job.state {
-                _ if i > 0 => label(" ".into(), ""),
-                State::Passed => label("!".yellow(), &job.tool.name),
-                state => label(icon(state), &job.tool.name),
-            };
-            lines.push(label.into_iter().chain(line.spans).collect());
+            let (mark, name) =
+                if i > 0 { (" ".into(), "") } else { (icon(job, news), job.tool.name.as_str()) };
+            lines.push(label(mark, name, name_width).into_iter().chain(line.spans).collect());
         }
     }
     if !lines.is_empty() && !changes.is_empty() {
         lines.push(Line::default());
     }
-    for (is_breaking, change) in changes {
-        let mark = if is_breaking { "!".yellow().bold() } else { " ".into() };
-        let mut line = label(mark, &change.name);
-        line.push(amount(change));
-        line.extend(is_breaking.then(|| "   breaking change".yellow()));
-        lines.push(line.into());
-    }
+    lines.extend(change_lines(&changes, news, name_width));
     let fit = |line| wrap(line, name_width + 4, width.unwrap_or(usize::MAX));
     lines.into_iter().flat_map(fit).collect()
 }
@@ -102,7 +87,12 @@ fn outcome(job: &Job) -> Option<Line<'static>> {
     Some(if job.state == State::Failed { text.red() } else { text.yellow() }.bold().into())
 }
 
-fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'static>> {
+fn from_log(
+    job: &Job,
+    news: &News,
+    failure_lines: usize,
+    width: Option<usize>,
+) -> Vec<Line<'static>> {
     if job.state != State::Failed {
         return job.notices.iter().cloned().map(log_line).collect();
     }
@@ -116,7 +106,7 @@ fn from_log(job: &Job, failure_lines: usize, width: Option<usize>) -> Vec<Line<'
         lines.push(format!("… {hidden} earlier lines{place}").dim().into());
     }
     lines.extend(log.into_iter().skip(hidden).map(log_line));
-    lines.extend(suspect_lines(job));
+    lines.extend(suspect_lines(job, news));
     lines
 }
 
@@ -125,35 +115,42 @@ pub fn log_line(line: String) -> Line<'static> {
     Span::styled(line, style).into()
 }
 
-pub fn suspect_lines(job: &Job) -> Vec<Line<'static>> {
+pub fn suspect_lines(job: &Job, news: &News) -> Vec<Line<'static>> {
     if job.suspects.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec!["changed since it last passed:".bold().into()];
-    lines.extend(change_lines(job.suspects.iter()));
+    let mut lines = vec!["changed since it last passed".bold().into()];
+    lines.extend(change_lines(&job.suspects, news, 0));
     lines
 }
 
-pub fn change_lines<'a>(changes: impl Iterator<Item = &'a Change> + Clone) -> Vec<Line<'static>> {
-    let width = changes.clone().map(|change| change.name.chars().count()).max().unwrap_or(0);
-    changes
-        .map(|change| Line::from(vec![format!("{:<width$}  ", change.name).into(), amount(change)]))
-        .collect()
+pub fn change_lines(changes: &[usize], news: &News, min_width: usize) -> Vec<Line<'static>> {
+    let mut items: Vec<_> = changes.iter().map(|&i| &news.items[i]).collect();
+    items.sort_by_key(|item| !item.is_breaking());
+    let widths = items.iter().map(|item| item.change.name.chars().count());
+    let width = widths.max().unwrap_or(0).max(min_width);
+    let line = |item: &Item| {
+        let (mark, note) = if item.is_breaking() {
+            ("!".yellow().bold(), "  breaking change")
+        } else {
+            (" ".into(), "")
+        };
+        let [mark, name] = label(mark, &item.change.name, width);
+        Line::from(vec![mark, name, item.change.summary().cyan(), note.yellow()])
+    };
+    items.into_iter().map(line).collect()
 }
 
-fn amount(change: &Change) -> Span<'static> {
-    let text = change.summary();
-    match (&change.old, &change.new) {
-        (None, _) => text.green(),
-        (_, None) => text.red(),
-        _ => text.cyan(),
-    }
+fn label(mark: Span<'static>, name: &str, width: usize) -> [Span<'static>; 2] {
+    [mark, format!(" {name:<width$}  ").bold()]
 }
 
-pub fn icon(state: State) -> Span<'static> {
-    match state {
+pub fn icon(job: &Job, news: &News) -> Span<'static> {
+    let is_breaking = || job.changes.iter().any(|&i| news.items[i].is_breaking());
+    match job.state {
         State::Idle => " ".into(),
         State::Waiting | State::Running => "·".dim(),
+        State::Passed if is_breaking() || !job.notices.is_empty() => "!".yellow().bold(),
         State::Passed => "✓".green(),
         State::Failed => "✗".red(),
         State::Cancelled => "⊘".yellow(),

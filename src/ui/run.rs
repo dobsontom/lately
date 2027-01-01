@@ -132,10 +132,14 @@ impl RunView {
             return self.text.draw(frame, right, "summary", lines, false);
         };
         let job = &self.runner.jobs[i];
-        let mut title =
-            format!("{} · {}", job.tool.name, job.tool.about.as_deref().unwrap_or(job.command));
-        let mut changes = report::change_lines(job.changes.iter().map(|&i| &news.items[i].change));
-        changes.extend(report::suspect_lines(job));
+        let about = job.tool.about.as_deref().unwrap_or(job.command);
+        let mut title = if job.state.is_over() && !job.elapsed.is_zero() {
+            format!("{} · {} · {about}", job.tool.name, duration(job.elapsed))
+        } else {
+            format!("{} · {about}", job.tool.name)
+        };
+        let mut changes = report::change_lines(&job.changes, news, 0);
+        changes.extend(report::suspect_lines(job, news));
         let log = job.log.all_lines().skip(job.log.lines.len().saturating_sub(LOG_LINES));
         let log: Vec<Line> = log.map(report::log_line).collect();
         if log.is_empty() {
@@ -156,21 +160,23 @@ impl RunView {
 
     fn draw_steps(&mut self, frame: &mut Frame, area: Rect, news: &News) {
         let width = usize::from(area.width).saturating_sub(4);
-        let changed = self.runner.jobs.iter().map(|job| job.changes.len()).sum();
-        let mut rows = vec![row(" ".into(), "summary", &count(changed), width).bold()];
+        let mut rows = vec!["summary".bold().into()];
         for (i, job) in self.runner.jobs.iter().enumerate() {
             let icon = match job.state {
                 State::Running if job.cancelled.is_some() => spinner().yellow(),
                 State::Running => spinner().cyan(),
-                state => report::icon(state),
+                _ => report::icon(job, news),
             };
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
-                (State::Idle, _) | (State::Waiting, []) => String::new(),
-                (State::Waiting, [name]) => format!("after {name}"),
-                (State::Waiting, names) => format!("after {} others", names.len()),
-                _ => format!("{} {}", count(job.changes.len()), duration(job.elapsed)),
+                (State::Idle, _) | (State::Waiting, []) => "".into(),
+                (State::Waiting, [name]) => format!("after {name}").dim(),
+                (State::Waiting, names) => format!("after {} others", names.len()).dim(),
+                (State::Running, _) => duration(job.elapsed).dim(),
+                (State::Passed, _) => count(job.changes.len()),
+                (State::Failed, _) => "failed".red(),
+                (State::Cancelled, _) => "cancelled".yellow(),
             };
-            rows.push(row(icon, &job.tool.name, detail.trim(), width));
+            rows.push(row(icon, &job.tool.name, &detail, width));
         }
         self.list.select(Some(self.selected));
         let steps = list("steps", rows, news.config.settings.highlight, !self.text.is_focused);
@@ -209,6 +215,10 @@ impl RunView {
     }
 }
 
-fn count(changes: usize) -> String {
-    if changes == 0 { String::new() } else { format!("+{changes}") }
+fn count(changes: usize) -> Span<'static> {
+    match changes {
+        0 => "".into(),
+        1 => "1 change".cyan(),
+        _ => format!("{changes} changes").cyan(),
+    }
 }
