@@ -59,6 +59,13 @@ update = "nvim --headless '+Lazy! update' +qa"
 clones = "~/.tmux/plugins/*"
 update = "~/.tmux/plugins/tpm/bin/update_plugins all"
 
+[vscode-extensions]
+# In WSL, `code` is the one installed in Windows.
+when = 'test -z "$WSL_DISTRO_NAME"'
+versions = "code --list-extensions --show-versions"
+source = "https://open-vsx.org/api/-/query?extensionId={name}"
+update = "code --update-extensions"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
