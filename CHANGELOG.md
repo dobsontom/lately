@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/dobsontom/lately/compare/v0.3.0...v0.3.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* let another update run once the last one has finished ([7dfd260](https://github.com/dobsontom/lately/commit/7dfd2603f532af1d1e77dac7371f3eebc3464232))
+
 ## [0.3.0](https://github.com/dobsontom/lately/compare/v0.2.0...v0.3.0) (2027-01-01)
 
 
