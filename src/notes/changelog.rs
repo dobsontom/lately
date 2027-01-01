@@ -42,8 +42,16 @@ pub fn is_fence(line: &str) -> bool {
     line.trim_start_matches([' ', '\t', '-', '*']).starts_with("```")
 }
 
+/// Its level and words. An issue number can start a line too, but has no space
+/// after the `#`.
+pub fn heading(line: &str) -> Option<(usize, &str)> {
+    let words = line.trim_start_matches('#');
+    let level = line.len() - words.len();
+    (level > 0).then_some((level, words.strip_prefix(' ')?))
+}
+
 fn level(line: &str) -> usize {
-    line.bytes().take_while(|&byte| byte == b'#').count()
+    heading(line).map_or(0, |(level, _)| level)
 }
 
 /// A heading with no `#` has to be on its own, since a line of a wrapped paragraph
@@ -96,6 +104,7 @@ mod tests {
             "```jsx\n// Input\n\n# Prettier 11.0.0\n\n```",
             "### 1. Raw mode",
             "#### Python 3.10 support",
+            "Merged:\n#1234 fixes a crash from 11.0.0",
         ] {
             let text = format!("## 11.0.1\n\n{inside}\n\n* fix\n\n## 11.0.0\n\n* old\n");
             let expected = format!("## 11.0.1\n\n{inside}\n\n* fix\n");

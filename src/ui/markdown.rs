@@ -3,7 +3,7 @@
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 
-use crate::notes::{is_breaking, is_fence};
+use crate::notes::{heading, is_breaking, is_fence};
 use crate::text::{add, wrap};
 use crate::versions::short;
 
@@ -128,12 +128,6 @@ fn issue(word: &str) -> Option<(&str, &str, &str)> {
     let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     let number = &rest[..rest.len() - after.len()];
     (!number.is_empty() && !after.starts_with(['/', '#', '?'])).then_some((repo, number, after))
-}
-
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let words = line.trim_start_matches('#');
-    let level = line.len() - words.len();
-    (level > 0).then_some((level, words.strip_prefix(' ')?))
 }
 
 fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {

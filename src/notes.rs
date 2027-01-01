@@ -15,7 +15,7 @@ use crate::history::Change;
 use crate::text::clean;
 use crate::{cache, shell, versions};
 pub use breaking::is_breaking;
-pub use changelog::is_fence;
+pub use changelog::{heading, is_fence};
 use github::{Release, Repo};
 use version::{Version, prefix};
 
