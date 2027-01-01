@@ -52,6 +52,14 @@ changelog = "Misc/NEWS.d/{version}.rst"
 after = "brew"
 update = "uv python upgrade"
 
+[claude-plugins]
+versions = "claude plugin list | awk -v RS= '/Scope: user/ { print $2, $4 }'"
+after = "brew"
+# A plugin in ~/.claude/skills has no marketplace to update from.
+update = '''claude plugin marketplace update; refreshed=$?
+  claude plugin list | awk -v RS= '/Scope: user/ && $2 !~ /@skills-dir$/ { print $2 }' |
+  xargs -rn 1 claude plugin update --scope user && exit $refreshed'''
+
 [gh-extensions]
 versions = "gh extension list | cut -f 2,3"
 source = "https://github.com/{name}"
