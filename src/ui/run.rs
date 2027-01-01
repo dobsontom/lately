@@ -12,7 +12,7 @@ use crate::report;
 use crate::runner::{Job, Runner, State};
 use crate::text::{count, duration};
 
-const LIST_WIDTH: u16 = 32;
+const LIST_WIDTH: u16 = 34;
 /// Only the end of a log is drawn, since it is wrapped again on every frame.
 const LOG_LINES: usize = 2000;
 const FAILURE_LINES: usize = 8;
