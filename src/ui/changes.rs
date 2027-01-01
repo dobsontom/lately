@@ -1,6 +1,7 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Result, bail};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -75,7 +76,7 @@ impl ChangesView {
         }
     }
 
-    pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Result<(), String> {
+    pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Result<()> {
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
@@ -102,10 +103,10 @@ impl ChangesView {
         self.oldest = self.oldest.into_iter().chain(self.selected).min();
     }
 
-    fn explain(&mut self, news: &mut News) -> Result<(), String> {
+    fn explain(&mut self, news: &mut News) -> Result<()> {
         needs_explain(news)?;
         let selected = self.selected(news).filter(|&i| !news.items[i].notes.has_failed());
-        let i = selected.ok_or("there are no release notes to check")?;
+        let i = selected.context("there are no release notes to check")?;
         if !news.items[i].explanation.is_waiting() {
             news.explain(&[i]);
         }
@@ -113,11 +114,11 @@ impl ChangesView {
         Ok(())
     }
 
-    fn explain_all(&self, news: &mut News) -> Result<(), String> {
+    fn explain_all(&self, news: &mut News) -> Result<()> {
         needs_explain(news)?;
         let unexplained = self.unexplained(news);
         if unexplained.is_empty() {
-            return Err("there is nothing left to check".into());
+            bail!("there is nothing left to check");
         }
         news.explain(&unexplained);
         Ok(())
@@ -133,9 +134,9 @@ impl ChangesView {
         shown
     }
 
-    fn open_in_browser(&self, news: &News) -> Result<(), String> {
+    fn open_in_browser(&self, news: &News) -> Result<()> {
         let notes = self.selected(news).and_then(|i| news.items[i].notes.value());
-        let notes = notes.ok_or("there are no release notes to open")?;
+        let notes = notes.context("there are no release notes to open")?;
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         Command::new(opener)
             .arg(&notes.url)
@@ -144,13 +145,13 @@ impl ChangesView {
             .stderr(Stdio::null())
             .spawn()
             .map(drop)
-            .map_err(|error| format!("could not run `{opener}`: {error}"))
+            .with_context(|| format!("could not run `{opener}`"))
     }
 
-    pub fn text(&self, news: &News) -> Result<String, String> {
-        let i = self.selected(news).ok_or("there is nothing here to open")?;
+    pub fn text(&self, news: &News) -> Result<String> {
+        let i = self.selected(news).context("there is nothing here to open")?;
         let Item { notes, explanation, .. } = &news.items[i];
-        let notes = &notes.value().ok_or("there are no release notes to open")?.text;
+        let notes = &notes.value().context("there are no release notes to open")?.text;
         Ok(match explanation.value() {
             Some(Explanation { text, .. }) => {
                 format!("# Effect on your config\n\n{text}\n\n# Release notes\n\n{notes}")
@@ -303,10 +304,10 @@ impl ChangesView {
     }
 }
 
-fn needs_explain(news: &News) -> Result<(), String> {
+fn needs_explain(news: &News) -> Result<()> {
     let settings = &news.config.settings;
     if settings.explain.is_none() || settings.config.is_empty() {
-        return Err("set `explain` and `config` in [settings] to check against your config".into());
+        bail!("set `explain` and `config` in [settings] to check against your config");
     }
     Ok(())
 }

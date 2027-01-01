@@ -1,3 +1,4 @@
+use anyhow::{Result, bail};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -33,7 +34,7 @@ impl RunView {
         self.selected.checked_sub(1)
     }
 
-    pub fn press(&mut self, key: KeyEvent) -> Result<(), String> {
+    pub fn press(&mut self, key: KeyEvent) -> Result<()> {
         let job = self.selected_job().map(|i| (i, &self.runner.jobs[i]));
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),
@@ -41,19 +42,17 @@ impl RunView {
             (KeyCode::Home | KeyCode::Char('g'), _) => self.select(0),
             (KeyCode::End | KeyCode::Char('G'), _) => self.select(usize::MAX),
             (KeyCode::Char('r'), Some((i, job))) if job.state.is_over() => {
-                return self.run(Some(i));
+                return self.runner.run(Some(i));
             }
             (KeyCode::Char('r'), Some((_, job))) => {
-                return Err(format!("{} has not finished yet", job.tool.name));
+                bail!("{} has not finished yet", job.tool.name);
             }
-            (KeyCode::Char('r'), None) => return Err("select a step to run it".into()),
+            (KeyCode::Char('r'), None) => bail!("select a step to run it"),
             (KeyCode::Char('x'), Some((i, job))) if job.can_cancel() => self.runner.cancel(i),
             (KeyCode::Char('x'), Some((_, job))) if job.state == State::Running => {
-                return Err(format!("{} is not safe to cancel half way", job.tool.name));
+                bail!("{} is not safe to cancel half way", job.tool.name);
             }
-            (KeyCode::Char('x'), _) => {
-                return Err("select a running or waiting step to cancel it".into());
-            }
+            (KeyCode::Char('x'), _) => bail!("select a running or waiting step to cancel it"),
             _ => {}
         }
         Ok(())
@@ -64,11 +63,7 @@ impl RunView {
         self.text.reset();
     }
 
-    pub fn run(&mut self, step: Option<usize>) -> Result<(), String> {
-        self.runner.run(step).map_err(|error| format!("{error:#}"))
-    }
-
-    pub fn text(&self, news: &News) -> Result<String, String> {
+    pub fn text(&self, news: &News) -> Result<String> {
         let lines: Vec<Line> = match self.selected_job() {
             None => report::run_lines(&self.runner, news, usize::MAX, None),
             Some(i) => {
@@ -82,7 +77,7 @@ impl RunView {
             }
         };
         if lines.is_empty() {
-            return Err("there is nothing here to open".into());
+            bail!("there is nothing here to open");
         }
         Ok(lines.iter().map(|line| line.to_string().trim_end().to_owned() + "\n").collect())
     }

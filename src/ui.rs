@@ -9,7 +9,7 @@ use std::mem;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize};
@@ -182,14 +182,14 @@ impl App {
             Prompt::Filter if self.changes.type_in(key) => self.prompt = Prompt::Filter,
             Prompt::Filter | Prompt::Help | Prompt::Quit => {}
             Prompt::None | Prompt::Message(_) => {
-                if let Err(message) = self.act_on(key) {
-                    self.prompt = Prompt::Message(message);
+                if let Err(error) = self.act_on(key) {
+                    self.prompt = Prompt::Message(format!("{error:#}"));
                 }
             }
         }
     }
 
-    fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
+    fn act_on(&mut self, key: KeyEvent) -> Result<()> {
         let text = match self.view {
             View::Run => &mut self.run.text,
             View::Changes => &mut self.changes.notes,
@@ -207,16 +207,16 @@ impl App {
             }
             (KeyCode::Char('u'), _) => {
                 if self.run.runner.is_done() {
-                    self.run.run(None)?;
+                    self.run.runner.run(None)?;
                 } else if self.view == View::Run {
-                    return Err("an update is still running".into());
+                    bail!("an update is still running");
                 }
                 self.show(View::Run);
             }
             (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
             (KeyCode::Enter, View::Run) => {
                 let change = self.run.change_to_open(&self.news);
-                self.changes.open(change.ok_or("nothing has changed here")?);
+                self.changes.open(change.context("nothing has changed here")?);
                 self.show(View::Changes);
             }
             (_, View::Run) => return self.run.press(key),
