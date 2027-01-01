@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
+use serde::de::DeserializeOwned;
 
+use crate::cache;
 use crate::config::{Config, Tool};
 use crate::explain::{self, Explanation};
 use crate::history::{Change, Store};
@@ -25,9 +28,9 @@ type Answer<T> = Arc<OnceLock<Result<T, String>>>;
 
 pub struct Pending<T>(Option<Answer<T>>);
 
-impl<T> Pending<T> {
-    fn kept(answer: Option<T>) -> Pending<T> {
-        Pending(answer.map(|answer| Arc::new(OnceLock::from(Ok(answer)))))
+impl<T: DeserializeOwned> Pending<T> {
+    fn kept(file: &Path) -> Pending<T> {
+        Pending(cache::read(file).map(|answer| Arc::new(OnceLock::from(Ok(answer)))))
     }
 
     pub fn get(&self) -> Option<&Result<T, String>> {
@@ -58,10 +61,6 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(change: Change) -> Item {
-        Item { change, notes: Pending(None), explanation: Pending(None) }
-    }
-
     /// Something newly installed has nothing of the user's to break.
     pub fn can_break(&self) -> bool {
         self.change.old.is_some() && self.change.new.is_some()
@@ -155,14 +154,16 @@ impl News {
     }
 
     pub fn reload(&mut self) {
-        let known = self.items.len();
-        let new = self.store.history().into_iter().skip(known);
-        self.items.extend(new.map(Item::new));
-        for item in &mut self.items[known..] {
-            item.explanation = Pending::kept(explain::kept(self.config, &item.change));
-        }
-        for item in self.items[known..].iter_mut().rev().take(MARKED) {
-            item.notes = Pending::kept(notes::kept(self.config, &item.change));
+        let history = self.store.history();
+        let first_marked = history.len().saturating_sub(MARKED);
+        for (i, change) in history.into_iter().enumerate().skip(self.items.len()) {
+            let notes = if i < first_marked {
+                Pending(None)
+            } else {
+                Pending::kept(&notes::file(self.config, &change))
+            };
+            let explanation = Pending::kept(&explain::file(self.config, &change));
+            self.items.push(Item { change, notes, explanation });
         }
     }
 
@@ -243,7 +244,7 @@ impl News {
         let (config, change) = (self.config, self.items[i].change.clone());
         self.items[i].explanation.0 = Some(start(move || {
             let explanation = explain::explain(config, &change, &notes)?;
-            explain::keep(config, &change, &explanation);
+            cache::write(&explain::file(config, &change), &explanation);
             Ok(explanation)
         }));
     }

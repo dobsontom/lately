@@ -5,15 +5,17 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::config::Config;
 use crate::history::Change;
 use crate::paths;
 
 /// Named for the version of this program too, since a new one can read or ask for
 /// the contents differently.
-pub fn file(folder: &str, change: &Change, depends_on: impl Hash) -> PathBuf {
+pub fn file(folder: &str, config: &Config, change: &Change, depends_on: impl Hash) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     let Change { tool, name, old, new, .. } = change;
-    (tool, old, new, depends_on, env!("CARGO_PKG_VERSION")).hash(&mut hasher);
+    let notes = config.tool(tool).map(|tool| (tool.source(name), tool.changelog(name)));
+    (tool, old, new, notes, depends_on, env!("CARGO_PKG_VERSION")).hash(&mut hasher);
     let file = format!("{}-{:016x}.json", name.replace('/', "-"), hasher.finish());
     paths::cache_dir().join(folder).join(file)
 }

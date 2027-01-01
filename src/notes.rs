@@ -33,24 +33,20 @@ pub struct Notes {
     pub is_breaking: bool,
 }
 
-pub fn kept(config: &Config, change: &Change) -> Option<Notes> {
-    cache::read(&file(config.tool(&change.tool)?, change))
+pub fn file(config: &Config, change: &Change) -> PathBuf {
+    cache::file("notes", config, change, ())
 }
 
 pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
-    if let Some(notes) = kept(config, change) {
+    let file = file(config, change);
+    if let Some(notes) = cache::read(&file) {
         return Ok(notes);
     }
     let tool = config.tool(&change.tool);
     let tool = tool.with_context(|| format!("[{}] is no longer in the config", change.tool))?;
     let notes = find(tool, change)?;
-    cache::write(&file(tool, change), &notes);
+    cache::write(&file, &notes);
     Ok(notes)
-}
-
-fn file(tool: &Tool, change: &Change) -> PathBuf {
-    let name = &change.name;
-    cache::file("notes", change, (tool.source(name), tool.changelog(name)))
 }
 
 fn find(tool: &Tool, change: &Change) -> Result<Notes> {

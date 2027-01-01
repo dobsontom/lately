@@ -43,21 +43,11 @@ pub struct Explanation {
     pub affects_config: bool,
 }
 
-pub fn kept(config: &Config, change: &Change) -> Option<Explanation> {
-    cache::read(&file(config, change))
-}
-
-pub fn keep(config: &Config, change: &Change, explanation: &Explanation) {
-    cache::write(&file(config, change), explanation);
-}
-
 /// Not named for what the config says, which would take a search through it for
 /// every change each time this starts.
-fn file(config: &Config, change: &Change) -> PathBuf {
-    let (settings, name) = (&config.settings, &change.name);
-    let notes = config.tool(&change.tool).map(|tool| (tool.source(name), tool.changelog(name)));
-    let depends_on = (&settings.explain, &settings.config, word(config, change), notes);
-    cache::file("explanations", change, depends_on)
+pub fn file(config: &Config, change: &Change) -> PathBuf {
+    let depends_on = (&config.settings.explain, &config.settings.config, word(config, change));
+    cache::file("explanations", config, change, depends_on)
 }
 
 /// Waits for the notes only once there is config to compare them with.
