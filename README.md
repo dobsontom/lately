@@ -1,15 +1,16 @@
 # lately
 
-Update all your command-line tools at once, with release notes, breaking changes, and what affects
-your config.
+[![crates.io](https://img.shields.io/crates/v/lately)](https://crates.io/crates/lately)
+[![CI](https://img.shields.io/github/actions/workflow/status/dobsontom/lately/ci.yml?branch=main&label=CI)](https://github.com/dobsontom/lately/actions/workflows/ci.yml)
 
-One command runs every update, whichever package manager it's for, then shows you what changed:
+Update all your command-line tools at once, and see what changed.
+
+[Installation](#installation) • [Usage](#usage) • [Configuration](#configuration)
+
+One command runs every package manager you use, then shows you the release notes. Breaking changes
+are marked, and a language model can tell you what a release means for your own config:
 
 ![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.svg)
-
-It can also ask a language model what a new release means for your own config:
-
-![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.svg)
 
 ## Features
 
@@ -133,6 +134,8 @@ The `[settings]` table is for everything that isn't about one tool:
 | `config`          | the folders, each in a Git repo, with the config `explain` is about                         |
 
 ### Checking your config
+
+![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.svg)
 
 With both `explain` and `config` set, press `c` to check whether the open release notes affect you,
 or `C` to check all those in the list that you haven't checked yet, newest first. Press `m` first to
