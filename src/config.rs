@@ -27,6 +27,12 @@ pub struct Settings {
     pub config: Vec<String>,
 }
 
+impl Settings {
+    pub fn hides(&self, line: &str) -> bool {
+        self.hide.iter().any(|text| line.contains(text))
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Package {

@@ -21,7 +21,7 @@ pub fn notice(line: &str) -> Option<Color> {
     let line = line.strip_prefix("npm ").unwrap_or(line);
     let (word, rest) = line.split_once([':', ' '])?;
     match word {
-        "error" | "Error" | "ERROR" | "✗" => Some(Color::Red),
+        "error" | "Error" | "ERROR" | "✗" | "✘" => Some(Color::Red),
         // npm prints these for dependencies too, which a user can't change.
         "warn" | "WARN" if rest.starts_with("deprecated ") => None,
         "note" | "warning" | "Warning" | "WARNING" | "warn" | "WARN" | "W" => Some(Color::Yellow),

@@ -3,7 +3,7 @@ use std::io::Write;
 
 use anstream::eprintln;
 use ratatui::backend::IntoCrossterm;
-use ratatui::style::{Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 
 use crate::news::{Item, News};
@@ -97,7 +97,11 @@ fn from_log(
         return job.notices.iter().cloned().map(log_line).collect();
     }
     let log: Vec<String> = job.log.all_lines().filter(|line| !line.trim().is_empty()).collect();
-    let hidden = log.len().saturating_sub(failure_lines);
+    let (earlier, last) = log.split_at(log.len().saturating_sub(failure_lines));
+    let errors = earlier.iter().filter(|line| notice(line) == Some(Color::Red));
+    let errors = errors.filter(|line| !news.config.settings.hides(line));
+    let errors: Vec<_> = errors.take(failure_lines).collect();
+    let hidden = earlier.len() - errors.len();
     let mut lines = Vec::new();
     if hidden > 0 {
         // Only outside the interface, which has the whole log a key away.
@@ -105,7 +109,7 @@ fn from_log(
             if width.is_none() { format!(" in {}", job.log.path.display()) } else { String::new() };
         lines.push(format!("… {}{place}", count(hidden, "earlier line")).dim().into());
     }
-    lines.extend(log.into_iter().skip(hidden).map(log_line));
+    lines.extend(errors.into_iter().chain(last).cloned().map(log_line));
     lines.extend(suspect_lines(job, news));
     lines
 }

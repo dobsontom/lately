@@ -280,9 +280,8 @@ impl Runner {
                 job.log.add(&format!("warning: could not tell what changed in {name}: {error}"));
             }
         }
-        let hide = &news.config.settings.hide;
-        let is_hidden = |line: &str| hide.iter().any(|text| line.contains(text));
-        let is_notice = |line: &String| notice(line).is_some() && !is_hidden(line);
+        let settings = &news.config.settings;
+        let is_notice = |line: &String| notice(line).is_some() && !settings.hides(line);
         job.notices = job.log.all_lines().filter(is_notice).collect();
         job.state = state;
         if !job.tool.is_check {
@@ -335,6 +334,7 @@ fn spawn(command: &str, log: &Path, is_detached: bool) -> io::Result<Child> {
 mod tests {
     use super::*;
     use crate::history::Change;
+    use crate::report::run_lines;
     use tempfile::TempDir;
 
     struct Sandbox {
@@ -569,6 +569,19 @@ mod tests {
         );
         tick_until(&mut runner, &mut news, Runner::is_done);
         assert_eq!(runner.jobs[0].notices, ["Warning: low disk"]);
+    }
+
+    #[test]
+    fn an_early_error_shows_above_the_last_lines_of_a_failed_step_unless_it_is_hidden() {
+        let sandbox = Sandbox::new();
+        let (mut runner, mut news) = sandbox.runner(
+            "[settings]\nhide = 'known'\n\
+             [tool]\nupdate = 'printf \"✘ known\\n✘ not all updated\\n1\\n2\\n3\"; exit 1'",
+        );
+        tick_until(&mut runner, &mut news, Runner::is_done);
+        let lines = run_lines(&runner, &news, 2, Some(80)).into_iter().skip(1);
+        let lines: Vec<_> = lines.map(|line| line.to_string().trim().to_string()).collect();
+        assert_eq!(lines, ["… 2 earlier lines", "✘ not all updated", "2", "3"]);
     }
 
     #[test]
