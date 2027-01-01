@@ -78,12 +78,12 @@ impl RunView {
         changes.min_by_key(|&i| !news.items[i].is_breaking())
     }
 
-    pub fn progress(&self) -> Vec<Span<'static>> {
-        let in_state = |state| self.runner.jobs.iter().filter(move |job| job.state == state);
+    pub fn progress(&self) -> Line<'static> {
         let asked = || self.runner.jobs.iter().filter(|job| job.state != State::Idle);
         let over = asked().filter(|job| job.state.is_over()).count();
-        let failed = in_state(State::Failed).count();
+        let failed = asked().filter(|job| job.state == State::Failed).count();
         let mut spans = vec![
+            " updating  ".bold(),
             spinner().cyan(),
             format!(" {over}/{}", asked().count()).bold(),
             format!(" · {}", duration(self.runner.elapsed)).dim(),
@@ -91,10 +91,7 @@ impl RunView {
         if failed > 0 {
             spans.push(format!("  {failed} failed").red().bold());
         }
-        let running: Vec<&str> =
-            in_state(State::Running).map(|job| job.tool.name.as_str()).collect();
-        spans.push(format!("  {}", running.join(" · ")).dim());
-        spans
+        Line::from(spans)
     }
 
     pub fn hints(&self, news: &News) -> Vec<Hint> {

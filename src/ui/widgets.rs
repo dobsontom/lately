@@ -140,9 +140,9 @@ pub fn row(icon: Span<'static>, name: &str, detail: &Span, width: usize) -> Line
 
 /// Turned by the clock, so all of them turn together.
 pub fn spinner() -> &'static str {
-    const TURNS: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+    const TURNS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    TURNS[(now.as_millis() / 80 % 8) as usize]
+    TURNS[(now.as_millis() / 80 % 10) as usize]
 }
 
 #[cfg(test)]

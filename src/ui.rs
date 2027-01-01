@@ -245,12 +245,11 @@ impl App {
     }
 
     fn header(&self) -> Line<'static> {
-        let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
         let runner = &self.run.runner;
         if !runner.is_done() {
-            spans.extend(self.run.progress());
-            return Line::from(spans);
+            return self.run.progress();
         }
+        let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
         if runner.has_run() {
             spans.extend(report::verdict(runner, &self.news).spans);
             spans.push("  ".into());
