@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2](https://github.com/dobsontom/lately/compare/v0.4.1...v0.4.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ui:** say "last" beside the health check while it waits ([88caca0](https://github.com/dobsontom/lately/commit/88caca0746f7fa2a42ef8d922e15a3a7271a6662))
+* **ui:** underline the version in release notes, not "Commits" ([30fafb5](https://github.com/dobsontom/lately/commit/30fafb5fcafa3d5b25101ea00ef5364b45718365))
+
 ## [0.4.1](https://github.com/dobsontom/lately/compare/v0.4.0...v0.4.1) (2027-01-01)
 
 
