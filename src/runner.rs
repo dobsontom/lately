@@ -4,7 +4,7 @@ use std::mem;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -91,8 +91,6 @@ pub struct Runner {
     pub jobs: Vec<Job>,
     /// Why no step can start, such as a config that nobody has read.
     pub refusal: Option<String>,
-    /// In threads, since finding the jobs runs commands from the config.
-    finding: Vec<JoinHandle<Option<Job>>>,
     /// Whether steps are cut off from the terminal. Off when there is no
     /// interface, where Ctrl-C has to reach them and they may ask for things.
     is_detached: bool,
@@ -105,7 +103,7 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(config: &'static Config, store: &'static Store, is_detached: bool) -> Runner {
-        let job = move |tool: &'static Tool| {
+        let job = |tool: &'static Tool| {
             let command = tool.update.as_deref()?;
             let can_run = tool.is_check || versions::is_here(tool, Some(command));
             let log = store.path("logs").join(format!("{}.log", tool.name.replace(' ', "-")));
@@ -115,10 +113,14 @@ impl Runner {
             job.looks_at.extend(config.tools.iter().filter(follows));
             can_run.then_some(job)
         };
+        // Side by side, since finding each runs commands from the config.
+        let jobs = thread::scope(|scope| {
+            let looks: Vec<_> = config.tools.iter().map(|tool| scope.spawn(|| job(tool))).collect();
+            looks.into_iter().filter_map(|look| look.join().expect("no panic")).collect()
+        });
         Runner {
-            jobs: Vec::new(),
+            jobs,
             refusal: None,
-            finding: config.tools.iter().map(|tool| thread::spawn(move || job(tool))).collect(),
             is_detached,
             elapsed: Duration::ZERO,
             last_tick: Instant::now(),
@@ -127,17 +129,11 @@ impl Runner {
         }
     }
 
-    fn wait_for_jobs(&mut self) {
-        let found = self.finding.drain(..).filter_map(|look| look.join().expect("no panic"));
-        self.jobs.extend(found);
-    }
-
     /// The check runs after any step, since each can change its answer.
     pub fn run(&mut self, step: Option<usize>) -> Result<()> {
         if let Some(refusal) = &self.refusal {
             bail!("{refusal}");
         }
-        self.wait_for_jobs();
         if self.jobs.is_empty() {
             bail!("nothing in the config has an `update` that can run here");
         }
@@ -191,9 +187,6 @@ impl Runner {
     /// A step waits while its tool is being looked at, so it is not credited with
     /// what changed before it ran.
     pub fn tick(&mut self, news: &mut News) {
-        if self.finding.iter().all(JoinHandle::is_finished) {
-            self.wait_for_jobs();
-        }
         if !self.is_done() {
             self.elapsed += self.last_tick.elapsed();
         }
