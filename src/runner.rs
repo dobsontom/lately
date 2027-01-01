@@ -203,6 +203,9 @@ impl Runner {
                 _ => {}
             }
         }
+        if self.is_done() {
+            self.lock = None;
+        }
     }
 
     pub fn waits_for(&self, i: usize) -> Vec<&str> {
@@ -411,11 +414,14 @@ mod tests {
     fn only_one_update_runs_at_a_time() {
         let sandbox = Sandbox::new();
         let config = "[tool]\nupdate = 'true'";
-        let first = sandbox.runner(config);
+        let (mut first, mut news) = sandbox.runner(config);
+        tick_until(&mut first, &mut news, |runner| runner.jobs[0].state == State::Running);
         let second = sandbox.try_runner(config).err().unwrap();
         assert_eq!(second.to_string(), "another update is still running");
-        drop(first);
-        sandbox.runner(config);
+        tick_until(&mut first, &mut news, Runner::is_done);
+        let _second = sandbox.runner(config);
+        let again = first.run(None).unwrap_err();
+        assert_eq!(again.to_string(), "another update is still running");
     }
 
     #[test]
