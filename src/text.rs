@@ -21,7 +21,12 @@ pub fn notice(line: &str) -> Option<Color> {
     let line = line.strip_prefix("npm ").unwrap_or(line);
     let (word, rest) = line.split_once([':', ' '])?;
     match word {
-        "error" | "Error" | "ERROR" | "✗" | "✘" => Some(Color::Red),
+        "error" | "Error" | "ERROR" | "ERR!" | "E" | "fatal" | "Fatal" | "X" | "✗" | "✘" => {
+            Some(Color::Red)
+        }
+        // pnpm 9 and 10 put a thin space first. Their warnings are left out, since each update
+        // repeats the ones about deprecated dependencies.
+        _ if word.starts_with("\u{2009}ERR") => Some(Color::Red),
         // npm prints these for dependencies too, which a user can't change.
         "warn" | "WARN" if rest.starts_with("deprecated ") => None,
         "note" | "warning" | "Warning" | "WARNING" | "warn" | "WARN" | "W" => Some(Color::Yellow),
@@ -114,10 +119,18 @@ mod tests {
     fn only_lines_that_open_with_a_warning_are_notices() {
         assert_eq!(notice("error: no space left"), Some(Color::Red));
         assert_eq!(notice("npm error code EACCES"), Some(Color::Red));
+        assert_eq!(notice("npm ERR! code E404"), Some(Color::Red));
+        assert_eq!(notice("E: Unable to locate package nope"), Some(Color::Red));
+        assert_eq!(notice("fatal: unable to access 'https://a.b/'"), Some(Color::Red));
+        assert_eq!(notice("Fatal error from uv prevented installation."), Some(Color::Red));
+        assert_eq!(notice("X Failed upgrading extension nope"), Some(Color::Red));
+        assert_eq!(notice("\u{2009}ERR_PNPM_FETCH_404\u{2009} GET https://a.b"), Some(Color::Red));
+        assert_eq!(notice("\u{2009}ERROR\u{2009} Unknown option: 'nope'"), Some(Color::Red));
         assert_eq!(notice("Warning: foo 1.2 is deprecated"), Some(Color::Yellow));
         assert_eq!(notice("npm warn install-scripts opencode-ai@1.19.6"), Some(Color::Yellow));
         assert_eq!(notice("npm warn deprecated glob@10.5.0: Old versions"), None);
         assert_eq!(notice("npm WARN deprecated glob@7.2.3: Glob versions"), None);
+        assert_eq!(notice("\u{2009}WARN\u{2009} 4 deprecated subdependencies found: a"), None);
         assert_eq!(notice("errors were found"), None);
         assert_eq!(notice("  18.30.0 -> 18.30.1 "), None);
     }
