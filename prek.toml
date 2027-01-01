@@ -19,7 +19,6 @@ priority = "eof"
 [[repos.hooks]]
 id = "check-added-large-files"
 priority = "check"
-exclude = '^assets/demo\.gif$'
 
 [[repos.hooks]]
 id = "check-case-conflict"

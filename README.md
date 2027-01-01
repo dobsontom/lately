@@ -5,11 +5,11 @@ your config.
 
 One command runs every update, whichever package manager it's for, then shows you what changed:
 
-![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.gif)
+![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.svg)
 
 It can also ask a language model what a new release means for your own config:
 
-![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.png)
+![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.svg)
 
 ## Features
 
