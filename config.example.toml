@@ -73,6 +73,13 @@ source = "https://github.com/rust-lang/rust"
 update = "rustup update"
 package.rustc.config_name = "rust"
 
+# The rest use full paths, to leave copies from Homebrew or npm to the tables above.
+
+[bun]
+versions = "~/.bun/bin/bun --version"
+source = "https://github.com/oven-sh/bun"
+update = "~/.bun/bin/bun upgrade"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
