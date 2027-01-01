@@ -1,4 +1,3 @@
-use std::mem;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -32,7 +31,7 @@ pub struct ChangesView {
     open: Option<usize>,
     moved: Option<Instant>,
     list: ListState,
-    notes: TextPane,
+    pub notes: TextPane,
     /// Kept between frames, since the longest notes take a few milliseconds to lay
     /// out.
     laid_out: Option<(usize, usize, Vec<Line<'static>>)>,
@@ -77,14 +76,12 @@ impl ChangesView {
     }
 
     pub fn press(&mut self, key: KeyEvent, news: &mut News) -> Result<(), String> {
-        if self.notes.press(key) {
-            return Ok(());
-        }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
             KeyCode::Home | KeyCode::Char('g') => self.select_by(isize::MIN, news),
             KeyCode::End | KeyCode::Char('G') => self.select_by(isize::MAX, news),
+            KeyCode::Enter => self.notes.is_focused = true,
             KeyCode::Char('c') => return self.explain(news),
             KeyCode::Char('C') => return self.explain_all(news),
             KeyCode::Char('m') if self.filter.is_empty() => {
@@ -160,11 +157,6 @@ impl ChangesView {
             }
             None => notes.clone(),
         })
-    }
-
-    /// Whether there was anything to leave before the list itself.
-    pub fn step_back(&mut self) -> bool {
-        mem::take(&mut self.notes.is_focused) || !mem::take(&mut self.filter).is_empty()
     }
 
     pub fn open(&mut self, change: usize) {
@@ -417,7 +409,7 @@ mod tests {
         let screen = drawn(&mut view, &news);
         assert!(screen.contains("1.8.0 → 1.8.1"), "{screen}");
         view.press(KeyCode::Char('G').into(), &mut news).unwrap();
-        view.step_back();
+        view.filter.clear();
         let screen = drawn(&mut view, &news);
         assert!(screen.contains(" jq 1.8.0 → 1.8.1 · brew "), "{screen}");
         assert!(screen.contains("10.3.0 → 10.4.0"), "{screen}");

@@ -21,7 +21,7 @@ pub struct RunView {
     pub runner: Runner,
     selected: usize,
     list: ListState,
-    text: TextPane,
+    pub text: TextPane,
 }
 
 impl RunView {
@@ -34,9 +34,6 @@ impl RunView {
     }
 
     pub fn press(&mut self, key: KeyEvent) -> Result<(), String> {
-        if self.text.press(key) {
-            return Ok(());
-        }
         let job = self.selected_job().map(|i| (i, &self.runner.jobs[i]));
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),

@@ -190,12 +190,14 @@ impl App {
     }
 
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
-        let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let text = match self.view {
+            View::Run => &mut self.run.text,
+            View::Changes => &mut self.changes.notes,
+        };
+        if text.press(key) {
+            return Ok(());
+        }
         match (key.code, self.view) {
-            (KeyCode::Char(_), View::Run) if is_ctrl => return self.run.press(key),
-            (KeyCode::Char(_), View::Changes) if is_ctrl => {
-                return self.changes.press(key, &mut self.news);
-            }
             (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
             (KeyCode::Char('e'), View::Run) => {
                 self.to_edit = Some((".log", self.run.text(&self.news)?));
@@ -220,7 +222,7 @@ impl App {
             (_, View::Run) => return self.run.press(key),
             (KeyCode::Tab | KeyCode::BackTab, View::Changes) => self.show(View::Run),
             (KeyCode::Esc, View::Changes) => {
-                if !self.changes.step_back() && self.run.runner.has_run() {
+                if mem::take(&mut self.changes.filter).is_empty() && self.run.runner.has_run() {
                     self.show(View::Run);
                 }
             }

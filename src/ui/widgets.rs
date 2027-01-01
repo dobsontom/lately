@@ -38,11 +38,11 @@ impl TextPane {
             KeyCode::PageUp => self.at.saturating_sub(self.height),
             KeyCode::Down | KeyCode::Char('j') if self.is_focused => self.at.saturating_add(1),
             KeyCode::Up | KeyCode::Char('k') if self.is_focused => self.at.saturating_sub(1),
-            KeyCode::Right | KeyCode::Enter | KeyCode::Char('l') => {
+            KeyCode::Right | KeyCode::Char('l') => {
                 self.is_focused = true;
                 return true;
             }
-            KeyCode::Left | KeyCode::Esc | KeyCode::Char('h') => {
+            KeyCode::Left | KeyCode::Esc | KeyCode::Char('h') if self.is_focused => {
                 self.is_focused = false;
                 return true;
             }
