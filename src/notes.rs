@@ -17,6 +17,7 @@ use crate::text::clean;
 use crate::{cache, shell, versions};
 pub use breaking::is_breaking;
 pub use changelog::{heading, is_fence};
+use files::plain;
 use github::{Release, Repo};
 use version::{Version, prefix};
 
@@ -200,9 +201,14 @@ fn ends<'a>(
 ) -> Option<(Option<&'a str>, &'a str)> {
     let new = &Version::parse(installed);
     let at_new = tags.iter().filter(|tag| &Version::parse(tag) == new);
-    // A repo with many packages puts each one's name in its tags.
-    let new_tag = at_new
-        .min_by_key(|tag| (!prefix(tag).contains(package), !tag.ends_with(installed), tag.len()))?;
+    // A repo with many packages puts each one's name in its tags, often without
+    // the scope that npm's have.
+    let is_own = |tag: &str| {
+        let before = prefix(tag).trim_end_matches('v');
+        let before = before.trim_end_matches(|c: char| !c.is_alphanumeric());
+        plain(before).ends_with(&plain(package))
+    };
+    let new_tag = at_new.min_by_key(|tag| (!is_own(tag), !tag.ends_with(installed), tag.len()))?;
     let own = tags.iter().filter(|tag| prefix(tag) == prefix(new_tag));
     // The shortest, since 1.2.0-rc.1 reads as 1.2.0 too.
     let old_tag = own
@@ -316,5 +322,10 @@ mod tests {
             (old.unwrap().as_str(), between),
             ("core@2.0.0", vec!["core@2.0.5", "core@2.1.0"])
         );
+        let mise = ["mise-ui-v2026.12.22", "mise-ui-v2026.12.23", "v2026.12.22", "v2026.12.23"];
+        assert_eq!(passed(&mise, "mise", "2026.12.22", "2026.12.23").1, ["v2026.12.23"]);
+        let netlify = ["build-v16.9.1", "build-v16.9.2", "zip-it-v16.9.1", "zip-it-v16.9.2"];
+        let (_, between) = passed(&netlify, "@netlify/zip-it", "16.9.1", "16.9.2");
+        assert_eq!(between, ["zip-it-v16.9.2"]);
     }
 }
