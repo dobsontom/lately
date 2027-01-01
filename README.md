@@ -3,13 +3,13 @@
 Update all your command-line tools at once, with release notes, breaking changes, and what affects
 your config.
 
-Lately runs every update for you, whichever package manager it's for:
+One command runs every update, whichever package manager it's for, then shows you what changed:
 
-![Ten tools updating, with most finished, beside the new versions so far and one marked as a breaking change](assets/update.png)
+![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.gif)
 
-Then it shows you what changed, with the release notes alongside and breaking changes marked:
+It can also ask a language model what a new release means for your own config:
 
-![The latest changes, beside the effect of bat's new release on the user's config and its release notes](assets/changes.png)
+![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.png)
 
 ## Features
 
@@ -20,9 +20,10 @@ Then it shows you what changed, with the release notes alongside and breaking ch
 - Picks out the warnings from each update, and can check that things still work afterwards. If
   something broke, it lists what has changed since the check last passed.
 - Sees changes made outside it too, whether by you, another program, or a tool updating itself.
-- Finds the release notes for every version in between, from the project's GitHub releases, its
-  changelog, or its commits.
-- Can ask a language model which changes affect your own config, and how.
+- Finds the release notes for every version since the one you had, from the project's GitHub
+  releases, its changelog, or its commits.
+- [Checks your config](#checking-your-config) with any language model that has a command, and sends
+  it nothing until you ask.
 
 ## Installation
 
@@ -44,10 +45,12 @@ has the binaries too, and a script that installs the right one.
 | `lately NAME`   | shows only that tool, or packages with `NAME` in their name |
 | `lately update` | runs your updates, and shows what they changed              |
 
-The first run writes a config to start from, and records what you have. Changes appear from the
-second. In `lately`, press `u` to run your updates, `m` to show more (older changes), and `?` for
-what the other keys and the symbols mean. To copy from a log or some release notes, `e` opens them
-in your `$EDITOR`. `lately up` and `lately upgrade` do the same as `lately update`.
+Start with `lately`. It writes a config for you to read through and edit, and records the versions
+you have, so that it can show what changes from then on.
+
+Press `u` to run your updates, `m` to show older changes, and `?` to see the other keys and what the
+symbols mean. To copy from a log or some release notes, press `e` to open them in your `$EDITOR`.
+`lately up` and `lately upgrade` do the same as `lately update`.
 
 An update leaves a summary behind when you close it:
 
@@ -64,7 +67,8 @@ release notes for the last change to that package. `lately update` exits with 1 
 
 ## Configuration
 
-`~/.config/lately/config.toml` has a table for each tool. Its name is up to you:
+`~/.config/lately/config.toml` has a table for each tool. Name them as you like, and give each at
+least one of `versions`, `clones`, and `update`:
 
 ```toml
 [brew]
@@ -100,8 +104,8 @@ page. A registry's JSON works, for instance, since Lately looks for GitHub addre
 Lately looks for a changelog itself where a project's releases say too little. Set `changelog` for
 one it can't find, with `{version}` for the new version if each has a file of its own.
 
-A tool that another one's update also changes needs no `update` of its own. Name the other in its
-`after`, and Lately looks at it again once that update has finished.
+If one tool's update changes another tool too, the second needs no `update` of its own. Name the
+first in its `after`, and Lately looks for changes once that update has finished.
 
 ### Exceptions for a package
 
@@ -128,19 +132,24 @@ The `[settings]` table is for everything that isn't about one tool:
 | `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`                |
 | `config`          | the folders, each in a Git repo, with the config `explain` is about                         |
 
-With both `explain` and `config` set, `c` checks if the open release notes affect you, and `C`
-checks every unchecked change in the list, newest first. Press `m` first to include older ones, or
-quit to stop.
+### Checking your config
+
+With both `explain` and `config` set, press `c` to check whether the open release notes affect you,
+or `C` to check all those in the list that you haven't checked yet, newest first. Press `m` first to
+include older ones, or quit to stop.
 
 Each check searches `config` for the package's name, or its `config_name`, as a whole word and
-without an ending such as `-nightly`. It sends that command the notes, every file with that name or
-in a folder with it, and the lines around each mention in the rest. Nothing is sent for a tool that
-your config doesn't mention, or until you press one of those keys. Markdown is skipped, and files
-Git doesn't track are never sent, as that is where secrets tend to be.
+without an ending such as `-nightly`. It sends the `explain` command:
 
-At most 300 kB of your config is sent, and the answer says so if there was more.
+- the release notes
+- every file with that name, or in a folder with it
+- the lines around each mention in your other files
 
-Lately keeps the answers, so change your config and it won't know. Press `c` to check one again.
+Nothing is sent until you press one of those keys, or for a package that your config doesn't
+mention. Markdown is skipped, and files Git doesn't track are never sent, as that is where secrets
+tend to be. At most 300 kB of your config is sent, and the answer says so if there was more.
+
+Lately keeps the answers, and doesn't notice if your config changes. Press `c` to check one again.
 
 ## Files
 
