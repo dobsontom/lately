@@ -66,6 +66,7 @@ pub struct News {
     /// Oldest first, so a place in it holds while more arrive.
     pub items: Vec<Item>,
     first_unread: usize,
+    read: usize,
 }
 
 impl News {
@@ -77,6 +78,7 @@ impl News {
             failures: BTreeMap::new(),
             items: Vec::new(),
             first_unread: 0,
+            read: 0,
         };
         news.reload();
         let seen = store.seen();
@@ -145,8 +147,14 @@ impl News {
         self.first_unread..self.items.len()
     }
 
-    pub fn mark_read(&self) -> Result<()> {
-        self.items.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
+    /// Only for while they are on screen, since more can arrive at other times.
+    pub fn read(&mut self) {
+        self.read = self.items.len();
+    }
+
+    pub fn save_read(&self) -> Result<()> {
+        let read = self.items.get(self.first_unread..self.read).unwrap_or_default();
+        read.last().map_or(Ok(()), |last| self.store.mark_seen(last.change.time))
     }
 
     fn ahead(&self) -> impl Iterator<Item = usize> {

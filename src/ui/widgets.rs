@@ -156,7 +156,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
         let mut pane = TextPane::default();
         let mut press = |key: char| {
-            let is_taken = pane.press(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+            let is_taken = pane.press(KeyCode::Char(key).into());
             let lines = (1..=9).map(|n| format!("line {n}").into()).collect();
             terminal.draw(|frame| pane.draw(frame, frame.area(), "text", lines, false)).unwrap();
             let screen = terminal.backend().to_string();

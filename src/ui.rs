@@ -74,7 +74,6 @@ pub struct App {
     changes: ChangesView,
     run: RunView,
     view: View,
-    has_read: bool,
     is_used: bool,
     prompt: Prompt,
     quit: Quit,
@@ -88,7 +87,6 @@ impl App {
             changes: ChangesView::new(filter),
             run: RunView::new(runner),
             view,
-            has_read: false,
             is_used: false,
             prompt: Prompt::None,
             quit: Quit::No,
@@ -97,9 +95,7 @@ impl App {
 
     pub fn open(mut self) -> Result<bool> {
         ratatui::run(|terminal| self.event_loop(terminal))?;
-        if self.has_read {
-            self.news.mark_read()?;
-        }
+        self.news.save_read()?;
         let runner = &self.run.runner;
         if runner.has_run() {
             report::print(runner, &self.news, FAILURE_LINES);
@@ -139,7 +135,9 @@ impl App {
     fn tick(&mut self) {
         if self.view == View::Changes {
             self.changes.tick(&mut self.news);
-            self.has_read |= self.changes.filter.is_empty();
+            if self.changes.filter.is_empty() {
+                self.news.read();
+            }
         }
         self.news.tick();
         self.run.runner.tick(&mut self.news);
@@ -373,7 +371,37 @@ fn fit_hints(mut hints: Vec<Hint>, width: usize) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::history::Store;
+    use std::path::Path;
+    use std::time::Instant;
+    use std::{fs, thread};
+
+    /// Opened on the change from jq 1 to 2, with an update to 3 to run.
+    fn opened(dir: &Path) -> App {
+        let list = dir.join("list");
+        let list = list.display();
+        let config = format!("[brew]\nversions = 'cat {list}'\nupdate = 'echo jq 3 > {list}'");
+        let config = Box::leak(Box::new(Config::parse(&config).unwrap()));
+        let store: &Store = Box::leak(Box::new(Store::open(dir.join("state")).unwrap()));
+        for version in ["jq 1", "jq 2"] {
+            fs::write(dir.join("list"), version).unwrap();
+            News::load(config, store).wait();
+        }
+        let mut app =
+            App::new(News::load(config, store), Runner::new(config, store, true), String::new());
+        until(&mut app, |app| app.has_updates() && !app.news.is_looking());
+        app
+    }
+
+    fn until(app: &mut App, is_so: impl Fn(&App) -> bool) {
+        let started = Instant::now();
+        while !is_so(app) {
+            assert!(started.elapsed() < Duration::from_secs(10), "waited too long");
+            app.tick();
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn a_key_answers_what_the_footer_asks() {
@@ -384,7 +412,7 @@ mod tests {
         let news = News::load(config, store);
         let mut app = App::new(news, runner, String::new());
         let mut press = |key: KeyCode| {
-            app.press(KeyEvent::new(key, KeyModifiers::NONE));
+            app.press(key.into());
             (app.footer(80).to_string(), app.quit == Quit::Now)
         };
         assert_eq!(press(KeyCode::Char('/')), (" /▏".into(), false));
@@ -393,5 +421,24 @@ mod tests {
         assert_eq!(press(KeyCode::Char('?')), (" any key goes back".into(), false));
         assert_ne!(press(KeyCode::Char('/')).0, " /q▏");
         assert!(press(KeyCode::Char('q')).1);
+    }
+
+    #[test]
+    fn what_an_update_changed_is_unread_until_it_is_on_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path());
+        let unread = |app: &App| {
+            app.news.save_read().unwrap();
+            News::load(app.news.config, app.news.store).unread().len()
+        };
+        app.press(KeyCode::Tab.into());
+        app.press(KeyCode::Char('u').into());
+        until(&mut app, |app| app.run.runner.is_done());
+        app.tick();
+        assert!(app.view == View::Run && app.news.items.len() == 2);
+        assert_eq!(unread(&app), 1);
+        app.press(KeyCode::Tab.into());
+        app.tick();
+        assert_eq!(unread(&app), 0);
     }
 }
