@@ -1,8 +1,9 @@
 # lately
 
-Update your tools, and see what changed and whether it matters to you.
+Update all your command-line tools at once, with release notes, breaking changes, and what affects
+your config.
 
-Lately runs all your updates at once, whichever package manager they're for:
+Lately runs every update for you, whichever package manager it's for:
 
 ![Ten tools updating, with most finished, beside the new versions so far and one marked as a breaking change](assets/update.png)
 

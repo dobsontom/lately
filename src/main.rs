@@ -30,7 +30,8 @@ use history::Store;
 use news::{Item, News};
 use runner::Runner;
 
-/// Update your tools, and see what changed and whether it matters to you.
+/// Update all your command-line tools at once, with release notes, breaking changes, and what
+/// affects your config.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {

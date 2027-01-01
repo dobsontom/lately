@@ -3,11 +3,11 @@ name = "lately"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.91"
-description = "Update your tools, and see what changed and whether it matters to you"
+description = "Update all your command-line tools at once, with release notes, breaking changes, and what affects your config"
 license = "MIT"
 homepage = "https://github.com/dobsontom/lately"
 repository = "https://github.com/dobsontom/lately"
-keywords = ["changelog", "packages", "release-notes", "tui", "updates"]
+keywords = ["breaking-changes", "package-manager", "release-notes", "tui", "updater"]
 categories = ["command-line-utilities"]
 include = ["/CHANGELOG.md", "/LICENSE", "/config.example.toml", "/src"]
 
