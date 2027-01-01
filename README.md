@@ -50,9 +50,9 @@ You can also build it with `cargo install lately`, which needs Rust 1.91 or late
 with `cargo binstall lately`. Each [release](https://github.com/dobsontom/lately/releases/latest)
 has the binaries too, and a script that installs the right one.
 
-Start with `lately`. It writes a config that covers Homebrew, Cargo, npm, uv, GitHub CLI extensions,
-and tmux plugins, for you to read through and edit. It also records the versions you have, so that
-it can show what changes from then on.
+Start with `lately`. It writes [a config](config.example.toml) that covers common tools, from
+Homebrew and npm to VS Code extensions and Claude Code, for you to read through and edit. It also
+records the versions you have, so that it can show what changes from then on.
 
 ## Usage
 
