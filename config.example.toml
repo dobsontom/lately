@@ -66,6 +66,13 @@ versions = "code --list-extensions --show-versions"
 source = "https://open-vsx.org/api/-/query?extensionId={name}"
 update = "code --update-extensions"
 
+[rust]
+when = "command -v rustup"
+versions = "rustc --version"
+source = "https://github.com/rust-lang/rust"
+update = "rustup update"
+package.rustc.config_name = "rust"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
