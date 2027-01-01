@@ -1,7 +1,7 @@
 use std::env;
 use std::path::Path;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -16,6 +16,29 @@ use crate::shell;
 
 const API: &str = "https://api.github.com/";
 const MAX_BODY: u64 = 64 << 20;
+
+static AGENT: LazyLock<Agent> = LazyLock::new(|| {
+    // The system's certificates, since a company network can add its own.
+    let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
+    Agent::config_builder()
+        .tls_config(tls)
+        .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        // GitHub redirects a renamed repo to its new address.
+        .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+        .build()
+        .new_agent()
+});
+
+/// Everything read here is public, so having none only lowers the hourly limit.
+static TOKEN: LazyLock<Option<String>> = LazyLock::new(|| {
+    let set = |name| env::var(name).ok().filter(|token| !token.is_empty());
+    set("GITHUB_TOKEN")
+        .or_else(|| set("GH_TOKEN"))
+        .or_else(|| shell::capture(Command::new("gh").args(["auth", "token"])).ok())
+        .map(|token| token.trim().to_string())
+});
 
 #[derive(Deserialize)]
 pub struct Release {
@@ -101,9 +124,9 @@ fn api<T: DeserializeOwned>(path: &str) -> Result<T> {
 }
 
 pub fn get(url: &str) -> Result<String> {
-    let mut request = agent().get(url);
+    let mut request = AGENT.get(url);
     if url.starts_with(API)
-        && let Some(token) = token()
+        && let Some(token) = &*TOKEN
     {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
@@ -118,36 +141,6 @@ pub fn get(url: &str) -> Result<String> {
         bail!("{url} answered {status}");
     }
     Ok(response.body_mut().with_config().limit(MAX_BODY).read_to_string()?)
-}
-
-fn agent() -> &'static Agent {
-    static AGENT: OnceLock<Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        // The system's certificates, since a company network can add its own.
-        let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
-        Agent::config_builder()
-            .tls_config(tls)
-            .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            // GitHub redirects a renamed repo to its new address.
-            .redirect_auth_headers(RedirectAuthHeaders::SameHost)
-            .build()
-            .new_agent()
-    })
-}
-
-/// Everything read here is public, so having none only lowers the hourly limit.
-fn token() -> Option<&'static str> {
-    static TOKEN: OnceLock<Option<String>> = OnceLock::new();
-    let find = || {
-        let set = |name| env::var(name).ok().filter(|token| !token.is_empty());
-        set("GITHUB_TOKEN")
-            .or_else(|| set("GH_TOKEN"))
-            .or_else(|| shell::capture(Command::new("gh").args(["auth", "token"])).ok())
-            .map(|token| token.trim().to_string())
-    };
-    TOKEN.get_or_init(find).as_deref()
 }
 
 #[cfg(test)]
