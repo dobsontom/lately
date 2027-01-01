@@ -5,8 +5,8 @@ pub struct Version(Vec<u64>);
 
 impl Version {
     pub fn parse(text: &str) -> Version {
-        // Debian puts an epoch before a colon.
-        let text = text.rsplit(':').next().unwrap_or_default();
+        // Debian puts an epoch before a colon, and a heading can end in one.
+        let text = text.trim_end_matches(':').rsplit(':').next().unwrap_or_default();
         let rest = &text[start(text)..];
         // With no dot anywhere, dashes and underscores part the numbers.
         // Otherwise they open a suffix, such as Homebrew's _1 for a rebuild.
@@ -33,6 +33,10 @@ impl Version {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn is_part_of(&self, series: &Version) -> bool {
+        !series.is_empty() && self.0.starts_with(&series.0)
     }
 }
 

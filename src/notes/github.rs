@@ -12,6 +12,7 @@ use ureq::Agent;
 use ureq::config::RedirectAuthHeaders;
 use ureq::tls::{RootCerts, TlsConfig};
 
+use super::files::plain;
 use crate::shell;
 
 const API: &str = "https://api.github.com/";
@@ -52,11 +53,10 @@ pub struct Repo(String);
 
 impl Repo {
     pub fn mentioned_in(text: &str, package: &str) -> Option<Repo> {
-        let plain = |name: &str| name.to_lowercase().replace(['-', '_', '.'], "");
         // How a purl, or package URL, names a repo.
         let text = text.replace("pkg:github/", "https://github.com/");
         let repos: Vec<Repo> = text.split("github.com").skip(1).filter_map(Repo::parse).collect();
-        let named = repos.iter().find(|repo| plain(repo.name()) == plain(package));
+        let named = repos.iter().find(|repo| plain(&repo.0) == plain(package));
         named.or(repos.first()).cloned()
     }
 
@@ -72,10 +72,6 @@ impl Repo {
         let is_repo = !owner.is_empty() && owner.chars().all(is_part) && !name.is_empty();
         (is_repo && !NOT_OWNERS.contains(&owner.to_lowercase().as_str()))
             .then(|| Repo(format!("{owner}/{name}")))
-    }
-
-    fn name(&self) -> &str {
-        self.0.split('/').next_back().unwrap_or_default()
     }
 
     pub fn url(&self) -> String {
@@ -97,10 +93,11 @@ impl Repo {
     }
 
     pub fn files(&self, tag: &str) -> Result<Vec<String>> {
-        let tag = tag.replace('+', "%2B");
-        let entries: Vec<Value> = api(&format!("repos/{}/contents?ref={tag}", self.0))?;
-        let files = entries.iter().filter(|entry| entry["type"] == "file");
-        Ok(files.filter_map(|file| Some(file["name"].as_str()?.into())).collect())
+        let listing: Value = api(&format!("repos/{}/git/trees/{tag}?recursive=1", self.0))?;
+        // A link's contents would be the path it leads to.
+        let is_file = |entry: &&Value| entry["type"] == "blob" && entry["mode"] != "120000";
+        let files = listing["tree"].as_array().into_iter().flatten().filter(is_file);
+        Ok(files.filter_map(|file| Some(file["path"].as_str()?.into())).collect())
     }
 
     pub fn file(&self, tag: &str, path: &str) -> Result<(String, String)> {

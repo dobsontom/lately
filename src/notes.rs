@@ -1,5 +1,6 @@
 mod breaking;
 mod changelog;
+mod files;
 mod github;
 mod version;
 
@@ -20,11 +21,13 @@ use github::{Release, Repo};
 use version::{Version, prefix};
 
 const MAX_LENGTH: usize = 60_000;
-/// A release with fewer letters than this only says where to look.
+/// Notes with fewer letters than this only say where to look.
 const TOO_FEW: usize = 80;
 /// With this many in the releases, a changelog is not worth another request.
 const ENOUGH: usize = 1000;
 const NEWEST: usize = 10;
+/// Each file read is another request.
+const MOST_FILES: usize = 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notes {
@@ -115,16 +118,26 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
         (repo.tags(), newest.join().expect("no panic"))
     });
     let tags = tags?;
-    let (old_tag, new_tag) = ends(&tags, &change.name, old.as_ref(), installed)
-        .with_context(|| format!("{} has no tag for {installed}", repo.url()))?;
+    let ends = ends(&tags, &change.name, old.as_ref(), installed);
+    let no_tag = || format!("{} has no tag for {installed}", repo.url());
+    // Not every version that is published gets a tag.
+    let untagged = old.is_some().then_some((None, "HEAD"));
+    let (old_tag, new_tag) = ends.or(untagged).with_context(no_tag)?;
     let old = &old.or_else(|| old_tag.map(Version::parse)).unwrap_or_default();
 
     if let Some(path) = changelog {
-        let path = path.replace("{version}", &new_tag[prefix(new_tag).len()..]);
-        let (text, url) = repo.file(new_tag, &path)?;
-        // One that covers a single version has nothing to cut.
-        let text = changelog::between(&text, old, new).unwrap_or(text);
+        let version = ends.map_or(installed, |(_, tag)| &tag[prefix(tag).len()..]);
+        let file = path.replace("{version}", version);
+        let (text, url) = repo.file(new_tag, &file)?;
+        let section = changelog::between(&text, old, new);
+        // One that covers a single version has nothing to cut. At `HEAD`, only its
+        // name can say that the version is this one.
+        let is_single = ends.is_some() || file != path;
+        let text = section.or_else(|| is_single.then_some(text)).with_context(no_tag)?;
         return Ok((text, url));
+    }
+    if ends.is_none() {
+        return from_changelog(&repo, &change.name, new_tag, old, new)?.with_context(no_tag);
     }
 
     // A hundred only where ten fall short: each release lists all its files, so a
@@ -146,8 +159,8 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
     if said >= ENOUGH {
         return Ok((text, url));
     }
-    match from_changelog(&repo, new_tag, old, new) {
-        Ok(Some((text, url))) if letters(&text) > said => return Ok((text, url)),
+    match from_changelog(&repo, &change.name, new_tag, old, new) {
+        Ok(Some((text, url))) if letters(&text) > said.max(TOO_FEW) => return Ok((text, url)),
         Err(error) if said == 0 => return Err(error),
         _ => {}
     }
@@ -210,17 +223,29 @@ fn is_passed(release: &Release, old: &Version, new_tag: &str, new: &Version) -> 
 
 fn from_changelog(
     repo: &Repo,
+    package: &str,
     tag: &str,
     old: &Version,
     new: &Version,
 ) -> Result<Option<(String, String)>> {
-    for file in repo.files(tag)?.iter().filter(|file| changelog::is_changelog(file)) {
+    let all = repo.files(tag)?;
+    for file in files::changelogs(&all, package).into_iter().take(MOST_FILES) {
         let (text, url) = repo.file(tag, file)?;
         if let Some(text) = changelog::between(&text, old, new) {
             return Ok(Some((text, url)));
         }
     }
-    Ok(None)
+    let mut sections = Vec::new();
+    let mut newest = None;
+    for (version, file) in files::for_each_version(&all, old, new).into_iter().take(MOST_FILES) {
+        let (text, url) = repo.file(tag, file)?;
+        let section = changelog::between(&text, old, new);
+        if let Some(section) = section.or_else(|| (version > *old).then_some(text)) {
+            sections.push(section);
+            newest.get_or_insert(url);
+        }
+    }
+    Ok(newest.map(|url| (sections.join("\n\n"), url)))
 }
 
 fn body(release: &Release) -> &str {

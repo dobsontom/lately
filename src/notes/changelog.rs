@@ -1,35 +1,35 @@
-use super::version::Version;
+use std::cmp::Reverse;
 
-pub fn is_changelog(file: &str) -> bool {
-    let stem = file.split('.').next().unwrap_or_default().to_lowercase().replace(['-', '_'], "");
-    matches!(
-        stem.as_str(),
-        "changelog" | "changes" | "history" | "news" | "releasenotes" | "releases" | "relnotes"
-    )
-}
+use super::version::Version;
 
 pub fn between(text: &str, old: &Version, new: &Version) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let line = |i: usize| lines.get(i).copied().unwrap_or_default();
     let mut is_code = false;
-    let mut start = None;
+    let mut headings = Vec::new();
     for i in 0..lines.len() {
         is_code ^= is_fence(line(i));
         let before = i.checked_sub(1).map_or("", line);
-        // One level below a version's heading can still be a version, since some
-        // projects write a patch release smaller. Any deeper is about something
-        // else, as in "#### Python 3.10".
-        let is_part = start.is_some_and(|start| level(line(i)) > level(line(start)) + 1);
-        if is_code || is_part || !is_heading(before, line(i), line(i + 1)) {
-            continue;
-        }
-        match (version(line(i)), start) {
-            (Some(named), Some(start)) if named <= *old => return Some(lines[start..i].join("\n")),
-            (Some(named), None) if named > *old && named <= *new => start = Some(i),
-            _ => {}
+        if !is_code
+            && is_heading(before, line(i), line(i + 1))
+            && let Some(version) = version(line(i))
+        {
+            headings.push((i, level(line(i)), version));
         }
     }
-    Some(lines[start?..].join("\n"))
+    let at = |i: usize| &headings[i].2;
+    let mut passed = (0..headings.len()).filter(|&i| at(i) > old && at(i) <= new);
+    let newest = passed.clone().min_by_key(|&i| Reverse(at(i)))?;
+    // One level below a version's heading can still be a version, since some
+    // projects write a patch release smaller. Any deeper is about something else,
+    // as in "#### Python 3.10".
+    let deepest = headings[newest].1 + 1;
+    let is_old = |&i: &usize| headings[i].1 <= deepest && at(i) <= old;
+    // The newest can come last, or after highlights from several versions.
+    let before = (0..newest).rev().find(is_old).unwrap_or(0);
+    let start = headings[passed.find(|i| *i >= before)?].0;
+    let end = (newest..headings.len()).find(is_old).map_or(lines.len(), |i| headings[i].0);
+    Some(lines[start..end].join("\n"))
 }
 
 pub fn is_titled(text: &str, version: &Version) -> bool {
@@ -54,22 +54,34 @@ fn level(line: &str) -> usize {
     heading(line).map_or(0, |(level, _)| level)
 }
 
-/// A heading with no `#` has to be on its own, since a line of a wrapped paragraph
-/// can name an older version too.
+/// A heading with no mark has to be on its own, since a line of a wrapped
+/// paragraph can name an older version too.
 fn is_heading(before: &str, line: &str, after: &str) -> bool {
-    const MARKS: [char; 6] = [' ', '\t', '-', '*', '=', '~'];
-    let is_alone = before.trim().is_empty() && (after.is_empty() || after.starts_with(MARKS));
-    (is_alone || level(line) > 0)
-        && line.len() < 80
-        && !line.starts_with(MARKS)
-        && !line.ends_with('.')
+    const INSIDE: [char; 4] = [' ', '\t', '-', '*'];
+    let is_bold = line.starts_with("**") && line.ends_with("**");
+    let is_bullet = !is_bold && line.trim_start().starts_with(['-', '*']);
+    let is_marked = level(line) > 0 || is_bold || is_underline(after);
+    let is_alone = before.trim().is_empty()
+        && (after.is_empty() || after.starts_with(INSIDE))
+        && !line.starts_with(INSIDE);
+    let words = before_link(line);
+    (is_marked || is_alone) && !is_bullet && words.len() < 80 && !words.ends_with('.')
+}
+
+fn is_underline(line: &str) -> bool {
+    let line = line.trim_end();
+    line.len() > 2 && line.chars().all(|c| line.starts_with(c))
+}
+
+/// A link's address can be long, and name other versions.
+fn before_link(line: &str) -> &str {
+    line.split("](").next().unwrap_or(line)
 }
 
 /// The newest on a line counts, as in "CHANGES FROM 3.8a TO 3.8b".
 fn version(line: &str) -> Option<Version> {
-    // A link's address is part of the same word, which the filter below would drop.
-    let line = line.split("](").next().unwrap_or(line);
-    line.split_whitespace()
+    before_link(line)
+        .split_whitespace()
         // The dot after a list's number is not a version's.
         .filter(|word| word.trim_end_matches('.').contains('.') && !word.contains("://"))
         .map(Version::parse)
@@ -105,6 +117,8 @@ mod tests {
             "### 1. Raw mode",
             "#### Python 3.10 support",
             "Merged:\n#1234 fixes a crash from 11.0.0",
+            "- Restore what 11.0.0 did\n---",
+            "**Note:** 11.0.0 users must migrate",
         ] {
             let text = format!("## 11.0.1\n\n{inside}\n\n* fix\n\n## 11.0.0\n\n* old\n");
             let expected = format!("## 11.0.1\n\n{inside}\n\n* fix\n");
@@ -121,9 +135,36 @@ mod tests {
              ## [2.2.0](https://github.com/a/b/compare/v2.1.1...v2.2.0) (2026-12-30)\n\n* new\n\n\
              ## [2.1.1](https://github.com/a/b/compare/v2.1.0...v2.1.1) (2026-12-30)\n\n* old\n";
         assert!(cut(release_please, "2.1.1", "2.2.0").ends_with("(2026-12-30)\n\n* new\n"));
+        let long = format!("https://github.com/AstroNvim/{}", "a".repeat(40));
+        let linked = format!("## [7.1.3]({long}) (2026.12.15)\n\n* new\n\n## [7.1.2]({long})\n");
+        assert!(cut(&linked, "7.1.2", "7.1.3").ends_with("(2026.12.15)\n\n* new\n"));
+        for (new, old) in [
+            ("**9.1**", "**9.0**"),
+            ("version 9.1:", "version 9.0:"),
+            ("What's new in 9.1\n^^^^^^^^^^^^^^^^^", "What's new in 9.0\n^^^^^^^^^^^^^^^^^"),
+            (
+                "*************\n 9.1 (2026)\n*************",
+                "*************\n 9.0 (2025)\n*************",
+            ),
+        ] {
+            let text = format!("{new}\n\n- new\n\n{old}\n\n- old\n");
+            let section = cut(&text, "9.0", "9.1");
+            assert!(section.contains("- new") && !section.contains("- old"), "{new}: {section}");
+        }
         let neovim = "Notable changes in Nvim 0.13    *news*\n\n\
                       For changes in the previous release, see |news-0.12|.\n\nBREAKING CHANGES\n";
         assert!(cut(neovim, "0.12.7", "0.13.0").ends_with("BREAKING CHANGES"));
+    }
+
+    #[test]
+    fn highlights_before_the_entries_are_passed_over() {
+        let kitty = "Docks [0.50]\n~~~~~~~~~~~~\n\nShaders [0.49]\n~~~~~~~~~~~~~~\n\n\
+                     0.51.1 [2026-11-23]\n~~~~~~~~~~~~~~~~~~~\n\n- new\n\n\
+                     0.49.2 [2026-10-01]\n~~~~~~~~~~~~~~~~~~~\n\n- old\n";
+        let expected = "0.51.1 [2026-11-23]\n~~~~~~~~~~~~~~~~~~~\n\n- new\n";
+        assert_eq!(cut(kitty, "0.49.2", "0.51.1"), expected);
+        let oldest_first = "# 1.1\n\n- a\n\n# 1.2\n\n- b\n\n# 1.3\n\n- c\n";
+        assert_eq!(cut(oldest_first, "1.1", "1.3"), "# 1.2\n\n- b\n\n# 1.3\n\n- c");
     }
 
     #[test]
