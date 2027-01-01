@@ -90,7 +90,8 @@ fn commit_list(titles: &str) -> String {
     if titles.is_empty() {
         return String::new();
     }
-    format!("# Commits\n\n- {}", titles.replace('\n', "\n- "))
+    // Smaller than a release's own title, which can be a `##`.
+    format!("### Commits\n\n- {}", titles.replace('\n', "\n- "))
 }
 
 fn web_address(remote: &str) -> String {
