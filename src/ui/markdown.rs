@@ -12,13 +12,27 @@ const GITHUB: &str = "https://github.com/";
 /// Wraps by itself, since ratatui's `Paragraph` cannot indent what it wraps.
 pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
     let text = without_html(text);
-    let mut is_code = false;
-    let mut parts = Vec::new();
+    let (mut is_code, mut item_indent) = (false, 0);
+    let mut parts: Vec<(String, _, _)> = Vec::new();
     for raw in text.lines() {
+        let words = raw.trim_start();
+        let indent = raw.len() - words.len();
+        let item = item(words);
+        // Code in plain text has no fence, but is mostly indented past the words.
+        let is_level = !words.is_empty() && (1..=item_indent).contains(&indent);
         if is_fence(raw) {
-            is_code = !is_code;
+            (is_code, item_indent) = (!is_code, 0);
+        } else if is_level && item.is_none() && !words.starts_with("| ") && !words.starts_with('>')
+        {
+            let (joined, ..) = parts.last_mut().expect("starts with its marker");
+            *joined += " ";
+            *joined += words;
         } else {
-            parts.push((raw, is_code, heading(raw).filter(|_| !is_code)));
+            item_indent = match item {
+                Some((_, words)) if !is_code => raw.chars().count() - words.chars().count(),
+                _ => 0,
+            };
+            parts.push((raw.into(), is_code, heading(raw).filter(|_| !is_code)));
         }
     }
     let top_level = parts.iter().filter_map(|(.., heading)| Some(heading.as_ref()?.0)).min();
@@ -35,16 +49,16 @@ pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
             continue;
         }
         if is_code {
-            lines.push(raw.to_string().cyan().into());
+            lines.push(raw.cyan().into());
             continue;
         }
         let style = match heading {
-            _ if is_breaking(raw) => Style::new().yellow().bold(),
+            _ if is_breaking(&raw) => Style::new().yellow().bold(),
             Some((level, _)) if Some(level) == top_level => Style::new().bold().underlined(),
             Some(_) => Style::new().bold(),
             None => Style::new(),
         };
-        let words = heading.map_or(raw, |(_, words)| words);
+        let words = heading.map_or(&*raw, |(_, words)| words);
         lines.extend(wrapped(&shortened(&without_addresses(words), home), style, width));
     }
     lines
@@ -90,6 +104,14 @@ fn without_html(text: &str) -> String {
     kept + rest
 }
 
+fn item(text: &str) -> Option<(&str, &str)> {
+    let (marker, words) = text.split_at(text.find(' ').unwrap_or(text.len()));
+    let number = marker.trim_end_matches(['.', ')']);
+    let is_number = number.len() < marker.len() && number.parse::<u8>().is_ok();
+    let is_item = is_number || matches!(marker, "-" | "*" | "+" | "•");
+    is_item.then_some((marker, words.trim_start()))
+}
+
 fn without_addresses(line: &str) -> String {
     let mut parts = line.split("](");
     let mut out = parts.next().unwrap_or_default().to_string();
@@ -131,19 +153,14 @@ fn issue(word: &str) -> Option<(&str, &str, &str)> {
 }
 
 fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
-    let text = line.trim_start();
-    let marker = text.split(' ').next().unwrap_or_default();
-    let number = marker.trim_end_matches(['.', ')']);
-    let is_number = number.len() < marker.len() && number.parse::<u8>().is_ok();
-    let is_bullet = matches!(marker, "-" | "*" | "+" | "•");
-    let mut start = " ".repeat(line.len() - text.len());
-    let mut words = text;
-    if is_bullet || is_number {
-        words = text[marker.len()..].trim_start();
-        let drawn = match () {
-            () if is_number => marker,
-            () if start.len() < 2 => "•",
-            () => "◦",
+    let mut words = line.trim_start();
+    let mut start = " ".repeat(line.len() - words.len());
+    if let Some((marker, rest)) = item(words) {
+        words = rest;
+        let drawn = match start.len() {
+            _ if marker.ends_with(['.', ')']) => marker,
+            ..2 => "•",
+            _ => "◦",
         };
         start = format!("{start}{drawn} ");
     }
@@ -191,6 +208,32 @@ mod tests {
     }
 
     #[test]
+    fn an_item_written_over_several_lines_is_drawn_as_one() {
+        let text = "- one\n  |two|\n  three\n  -  four\n     five\n• six: >lua\n    a\n    b\n\
+                    - seven\n  | c |\n  d\n- eight\n  > e\n\
+                    - nine\n  ```\n  f\n  - g\n    h\n  ```\nten\n  eleven";
+        let drawn = [
+            "• one |two| three",
+            "  ◦ four five",
+            "• six: >lua",
+            "    a",
+            "    b",
+            "• seven",
+            "  | c |",
+            "  d",
+            "• eight",
+            "  > e",
+            "• nine",
+            "  f",
+            "  - g",
+            "    h",
+            "ten",
+            "  eleven",
+        ];
+        assert_eq!(read(text, 80), drawn);
+    }
+
+    #[test]
     fn html_is_left_out_but_not_code_or_a_name_in_angle_brackets() {
         let text = "<!-- Release notes generated using\n.github/release.yml -->\n\
                     <summary>Map <leader>ff<br/>to `<a>`</summary>\n\
@@ -230,7 +273,7 @@ mod tests {
 
     #[test]
     fn what_is_wrapped_lines_up_with_the_words_of_its_bullet() {
-        let text = "- one two three\n  * four five six\n10. seven eight\n  nine ten eleven";
+        let text = "- one two three\n  * four five six\n10. seven eight\n\n  nine ten eleven";
         let wrapped = [
             "• one two",
             "  three",
@@ -239,6 +282,7 @@ mod tests {
             "    six",
             "10. seven",
             "    eight",
+            "",
             "  nine ten",
             "  eleven",
         ];

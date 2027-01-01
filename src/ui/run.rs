@@ -185,7 +185,7 @@ impl RunView {
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
                 (State::Idle, _) | (State::Waiting, []) => "".into(),
                 (State::Waiting, [name]) => format!("after {name}").dim(),
-                (State::Waiting, names) => format!("after {} others", names.len()).dim(),
+                (State::Waiting, names) => format!("after {} more", names.len()).dim(),
                 (State::Running, _) => duration(job.elapsed).dim(),
                 (State::Passed, _) if job.changes.iter().any(|&i| news.items[i].is_breaking()) => {
                     format!("! {}", count(job.changes.len(), "change")).yellow()
