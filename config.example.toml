@@ -3,10 +3,11 @@
 # https://github.com/dobsontom/lately#configuration describes every option.
 
 [brew]
-versions = "brew list --versions $(brew list --installed-on-request)"
+versions = "brew list --versions $(brew list --installed-on-request) && brew list --cask --versions"
 source = "brew info --json=v2 {name}"
 update = "brew update && brew upgrade"
 can_cancel = false
+package.claude-code.source = "https://github.com/anthropics/claude-code"
 package.git.changelog = "Documentation/RelNotes/{version}.adoc"
 package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
 
