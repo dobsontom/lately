@@ -82,8 +82,7 @@ pub fn explain(
         change.versions(),
         notes.text
     );
-    let answer = shell::answer(&mut shell::shell(command), &prompt)
-        .with_context(|| format!("`{command}` failed"))?;
+    let answer = shell::run(command, &prompt).with_context(|| format!("`{command}` failed"))?;
     let (mut text, affects_config) = match answer.trim_matches(|c: char| !c.is_alphanumeric()) {
         "" => bail!("`{command}` printed nothing"),
         word if word.eq_ignore_ascii_case("nothing") => {

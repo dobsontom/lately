@@ -15,7 +15,7 @@ pub fn is_here(tool: &Tool, command: Option<&str>) -> bool {
 pub fn read(tool: &Tool) -> Result<Versions> {
     let mut versions = Versions::new();
     if let Some(command) = &tool.versions {
-        versions = parse(&tool.name, &shell::capture(&mut shell::shell(command))?);
+        versions = parse(&tool.name, &shell::run(command, "")?);
     }
     for (name, clone) in clones(tool)? {
         let head = shell::git(&clone, &["rev-parse", "HEAD"])
@@ -106,12 +106,18 @@ mod tests {
         expected.iter().map(|&(name, version)| (name.into(), version.into())).collect()
     }
 
+    fn look(command: &str) -> Result<Versions> {
+        read(&Tool { versions: Some(command.into()), ..Tool::default() })
+    }
+
+    #[test]
+    fn a_listing_in_colour_is_read_without_it() {
+        let listing = look(r"printf '\033[1mjq\033[0m \033[32m1.8.2\033[0m\n'").unwrap();
+        assert_eq!(listing, Versions::from([("jq".into(), "1.8.2".into())]));
+    }
+
     #[test]
     fn a_listing_that_fails_inside_a_pipe_is_not_an_empty_one() {
-        let look = |command: &str| {
-            let versions = Some(command.to_string());
-            read(&Tool { versions, ..Tool::default() })
-        };
         let error = look("{ echo no network >&2; false; } | cat").unwrap_err();
         assert_eq!(error.to_string(), "no network");
         assert_eq!(look("true | cat").unwrap(), Versions::new());

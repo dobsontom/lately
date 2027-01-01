@@ -170,7 +170,7 @@ fn repo(tool: &Tool, package: &str) -> Result<Repo> {
     let found = if is_address(&source) {
         source.clone()
     } else {
-        shell::capture(&mut shell::shell(&source))?.trim().to_string()
+        shell::run(&source, "")?.trim().to_string()
     };
     let repo = match Repo::mentioned_in(&found, package) {
         None if is_address(&found) => Repo::mentioned_in(&github::get(&found)?, package),

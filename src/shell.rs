@@ -15,11 +15,16 @@ pub fn shell(command: &str) -> Command {
     shell
 }
 
+/// What a command from the config prints, which can be in colour.
+pub fn run(command: &str, input: &str) -> Result<String> {
+    answer(&mut shell(command), input).map(|printed| clean(&printed))
+}
+
 pub fn capture(command: &mut Command) -> Result<String> {
     answer(command, "")
 }
 
-pub fn answer(command: &mut Command, input: &str) -> Result<String> {
+fn answer(command: &mut Command, input: &str) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .stdin(Stdio::piped())
