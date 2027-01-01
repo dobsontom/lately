@@ -30,7 +30,8 @@ use history::Store;
 use news::{Item, News};
 use runner::Runner;
 
-/// Update all your developer tools at once, and see what each release means for your config.
+/// Update all your developer tools with one command, and know what each release means for your
+/// config.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {

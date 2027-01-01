@@ -1,12 +1,18 @@
+<div align="center">
+
 # Lately
 
-Update all your developer tools at once, and see what each release means for your config.
+_"I have of late, but wherefore I know not ..."_
+
+Update all your developer tools with one command, and know what each release means for your config.
 
 [![crates.io](https://img.shields.io/crates/v/lately)](https://crates.io/crates/lately)
 [![CI](https://img.shields.io/github/actions/workflow/status/dobsontom/lately/ci.yml?branch=main&label=CI)](https://github.com/dobsontom/lately/actions/workflows/ci.yml)
 
-Lately runs any update that has a command, from Homebrew to Neovim plugins to DBeaver, then shows
-you what changed beside the release notes.
+</div>
+
+Lately runs any update you can script, from Homebrew to Neovim plugins to DBeaver, then shows you
+what changed beside the release notes.
 
 Press <kbd>c</kbd>, and a language model of your choice checks them against your own config, and
 tells you what to change:
