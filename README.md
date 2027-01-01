@@ -14,10 +14,10 @@ Update all your developer tools with one command, and know what each release mea
 Lately runs any update you can script, from Homebrew to Neovim plugins to DBeaver, then shows you
 what changed beside the release notes.
 
-Press <kbd>c</kbd>, and a language model of your choice checks them against your own config, and
-tells you what to change:
+Press <kbd>Shift</kbd>+<kbd>C</kbd>, and a language model of your choice checks them against your
+own config, and tells you what to change:
 
-![Twelve tools updating side by side, then the release notes for what changed, and what they mean for the user's config](assets/demo.svg)
+![Sixteen tools updating side by side, then the release notes for what changed, and what they mean for the user's config](assets/demo.svg)
 
 [Installation](#installation) • [Usage](#usage) • [Configuration](#configuration)
 
