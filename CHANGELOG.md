@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.4.0](https://github.com/dobsontom/lately/compare/v0.3.2...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* **starter-config:** add Bun ([f933b82](https://github.com/dobsontom/lately/commit/f933b82f4a6e018e1bde99bb12d13d27b0178eb9))
+* **starter-config:** add Claude Code ([26f3529](https://github.com/dobsontom/lately/commit/26f3529c11698fef50ce9d72339d2b3210a15261))
+* **starter-config:** add Claude Code plugins ([56af4bf](https://github.com/dobsontom/lately/commit/56af4bfd0a1e9d0f8bbd631b295c7dcafcd19c8e))
+* **starter-config:** add Codex ([607880b](https://github.com/dobsontom/lately/commit/607880bc2ff792cff2c5d9f635466c30df1e994f))
+* **starter-config:** add Deno ([0aecf40](https://github.com/dobsontom/lately/commit/0aecf40bd6f050486af07a08aa9996c93608b54f))
+* **starter-config:** add Neovim plugins ([7f03b2d](https://github.com/dobsontom/lately/commit/7f03b2d0c76695570549b0f38dfe9dba3d9533cd))
+* **starter-config:** add Neovim's built-in plugin manager ([a063151](https://github.com/dobsontom/lately/commit/a063151d8fa662a82b59d8c2b224cb9bd182f8e9))
+* **starter-config:** add opencode ([02f2911](https://github.com/dobsontom/lately/commit/02f29115870fe217fc74dc3f2bad103d22a4f5b6))
+* **starter-config:** add pipx ([53ffb5c](https://github.com/dobsontom/lately/commit/53ffb5cf0924e78502168818416cca79b928afcf))
+* **starter-config:** add pnpm ([0d5f0da](https://github.com/dobsontom/lately/commit/0d5f0dabf1d4da5cb35b11f6003ee0db97506d09))
+* **starter-config:** add Rust ([ea1c6c3](https://github.com/dobsontom/lately/commit/ea1c6c3341252493a853d7b0bbf7d86cc65f8305))
+* **starter-config:** add uv's Python versions ([bdbef77](https://github.com/dobsontom/lately/commit/bdbef773a8b8ebb977c202218f5ac23079de4715))
+* **starter-config:** add VS Code extensions ([1ed2f24](https://github.com/dobsontom/lately/commit/1ed2f24198fa8011062988766a6ab28750f8cec2))
+* **starter-config:** list Homebrew's casks ([ad86bde](https://github.com/dobsontom/lately/commit/ad86bdebc9e83e494151d26fe3f9b2d218a5920d))
+
+
+### Bug Fixes
+
+* **starter-config:** check your config for a VS Code extension's own name ([e4c2455](https://github.com/dobsontom/lately/commit/e4c2455bc29b874dbbe35b6ca8d9010ca24a429f))
+* **starter-config:** fail the Claude Code plugins step when they can't be listed ([38e229d](https://github.com/dobsontom/lately/commit/38e229d06257a9789d085c3489ea8ac6458eca48))
+* **starter-config:** fail the lazy.nvim step when a plugin fails ([1ad43e6](https://github.com/dobsontom/lately/commit/1ad43e6407fadfbb60412c4c7fef94e7cc1fb0c0))
+* **starter-config:** find tmux plugins in ~/.config, and fail when one fails ([0cebbce](https://github.com/dobsontom/lately/commit/0cebbce1a23befddf0ce464a13997b27274c8e2d))
+* **starter-config:** leave npm itself out of npm's update ([9778089](https://github.com/dobsontom/lately/commit/9778089a64f61acfaac3d86637ed1b50baecc1e0))
+* **starter-config:** run other updates after Homebrew's ([87e1035](https://github.com/dobsontom/lately/commit/87e1035a533f8e38a9f2f9591e5a94e99a443377))
+* **ui:** keep early errors in a failed step's summary ([72803ef](https://github.com/dobsontom/lately/commit/72803ef2b226eb87b509487fffbae8e893b4723f))
+* **ui:** show npm's own warnings and errors ([69df7ee](https://github.com/dobsontom/lately/commit/69df7eedc8bf0ac0f92a8b46181c7e4b5110a2e1))
+
 ## [0.3.2](https://github.com/dobsontom/lately/compare/v0.3.1...v0.3.2) (2027-01-01)
 
 
