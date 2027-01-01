@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/dobsontom/lately/compare/v0.3.1...v0.3.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ui:** join up list items split over several lines ([c441d20](https://github.com/dobsontom/lately/commit/c441d20334931af9da3fc78d1a819373f42274c3))
+* **ui:** widen the list of steps ([09faecb](https://github.com/dobsontom/lately/commit/09faecbddb0e9f971ad2652e6b6298ff3a8bb41a))
+
 ## [0.3.1](https://github.com/dobsontom/lately/compare/v0.3.0...v0.3.1) (2027-01-01)
 
 
