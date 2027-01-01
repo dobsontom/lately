@@ -2,6 +2,7 @@
 # Any that a machine doesn't have are skipped, so one file can serve several.
 # https://github.com/dobsontom/lately#configuration describes every option.
 
+# If you delete this table, delete each `after = "brew"` below too.
 [brew]
 versions = "brew list --versions $(brew list --installed-on-request) && brew list --cask --versions"
 source = "brew info --json=v2 {name}"
@@ -18,6 +19,7 @@ source = "https://crates.io/api/v1/crates/{name}"
 [npm]
 versions = "npm ls --global --depth=0"
 source = "https://registry.npmjs.org/{name}/latest"
+after = "brew"
 # Leaves out npm itself, as npm 12 skips install scripts that some packages need.
 update = '''npm ls --global --depth=0 --parseable | sed -n 's|.*/node_modules/||p' |
   grep -vx npm | xargs -r npm update --global'''
@@ -25,11 +27,13 @@ update = '''npm ls --global --depth=0 --parseable | sed -n 's|.*/node_modules/||
 [uv]
 versions = "uv tool list 2>/dev/null"
 source = "https://pypi.org/pypi/{name}/json"
+after = "brew"
 update = "uv tool upgrade --all"
 
 [gh-extensions]
 versions = "gh extension list | cut -f 2,3"
 source = "https://github.com/{name}"
+after = "brew"
 update = "gh extension upgrade --all"
 
 [tmux-plugins]
