@@ -5,7 +5,8 @@ pub fn is_breaking(line: &str) -> bool {
         let opens = after.starts_with([':', ')', ']', ',', '/']) || after.starts_with(" change");
         (opens || line.starts_with('#')) && !is_denied(before)
     };
-    is_breaking_commit(line) || plain.match_indices("breaking").any(is_announced)
+    let words = ["breaking", "incompatible", "incompatibilities"];
+    is_breaking_commit(line) || words.iter().any(|word| plain.match_indices(word).any(is_announced))
 }
 
 /// As a conventional commit marks one: "feat(icons)!: new set".
@@ -41,6 +42,9 @@ mod tests {
             "### Changed (breaking)",
             "* [**breaking**] rename `sync`",
             "There are not many breaking changes, but one breaking change is this:",
+            "Backward-incompatible changes:",
+            "**API Changes (Backward Incompatible)**",
+            "## Backward incompatibilities",
         ] {
             assert!(is_breaking(line), "{line}");
         }
@@ -53,6 +57,8 @@ mod tests {
             "This is not a breaking change",
             "a non-breaking change to the API",
             "fix(css): break-inside is no longer breaking",
+            "**API Changes (Backward Compatible)**",
+            "Fixed a crash when two extensions are incompatible",
         ] {
             assert!(!is_breaking(line), "{line}");
         }
