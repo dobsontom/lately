@@ -166,15 +166,6 @@ impl Runner {
         };
     }
 
-    pub fn retry_failed(&mut self) -> Result<()> {
-        for i in 0..self.jobs.len() {
-            if matches!(self.jobs[i].state, State::Failed | State::Cancelled) {
-                self.run(Some(i))?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn cancel(&mut self, i: usize) {
         let job = &mut self.jobs[i];
         if job.state == State::Waiting {

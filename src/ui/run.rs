@@ -8,7 +8,7 @@ use ratatui::widgets::{ListState, Paragraph};
 use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
-use crate::runner::{Job, Runner, State};
+use crate::runner::{Runner, State};
 use crate::text::duration;
 
 const LIST_WIDTH: u16 = 32;
@@ -41,19 +41,21 @@ impl RunView {
         match (key.code, job) {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(self.selected + 1),
             (KeyCode::Up | KeyCode::Char('k'), _) => self.select(self.selected.saturating_sub(1)),
+            (KeyCode::Char('u'), _) if self.runner.is_done() => return self.run(None),
+            (KeyCode::Char('u'), _) => return Err("an update is still running".into()),
+            (KeyCode::Char('r'), Some((i, job))) if job.state.is_over() => {
+                return self.run(Some(i));
+            }
+            (KeyCode::Char('r'), Some((_, job))) => {
+                return Err(format!("{} has not finished yet", job.tool.name));
+            }
+            (KeyCode::Char('r'), None) => return Err("select a step to run it".into()),
             (KeyCode::Char('x'), Some((i, job))) if job.can_cancel() => self.runner.cancel(i),
             (KeyCode::Char('x'), Some((_, job))) if job.state == State::Running => {
                 return Err(format!("{} is not safe to stop half way", job.tool.name));
             }
             (KeyCode::Char('x'), _) => {
                 return Err("select a running or waiting step to cancel it".into());
-            }
-            (KeyCode::Char('r'), _) if self.can_run() => {
-                return self.runner.run(self.selected_job()).map_err(|error| format!("{error:#}"));
-            }
-            (KeyCode::Char('r'), _) => return Err("that is still running".into()),
-            (KeyCode::Char('R'), _) => {
-                return self.runner.retry_failed().map_err(|error| format!("{error:#}"));
             }
             _ => {}
         }
@@ -65,9 +67,8 @@ impl RunView {
         self.text.reset();
     }
 
-    fn can_run(&self) -> bool {
-        let is_over = |i: usize| self.runner.jobs[i].state.is_over();
-        self.selected_job().map_or_else(|| self.runner.is_done(), is_over)
+    fn run(&mut self, step: Option<usize>) -> Result<(), String> {
+        self.runner.run(step).map_err(|error| format!("{error:#}"))
     }
 
     pub fn change_to_open(&self, news: &News) -> Option<usize> {
@@ -98,17 +99,14 @@ impl RunView {
     pub fn hints(&self, news: &News) -> Vec<Hint> {
         let mut hints = Vec::new();
         let job = self.selected_job().map(|i| &self.runner.jobs[i]);
-        let is_new = |job: &Job| job.state == State::Idle;
         match job {
             Some(job) if job.can_cancel() => hints.push(("x", "cancel")),
-            _ if !self.can_run() => {}
-            None if self.runner.jobs.iter().any(is_new) => hints.push(("r", "update all")),
-            Some(job) if is_new(job) => hints.push(("r", "run this step")),
-            _ => hints.push(("r", "run again")),
+            Some(job) if job.state == State::Idle => hints.push(("r", "run this step")),
+            Some(job) if job.state.is_over() => hints.push(("r", "run again")),
+            _ => {}
         }
-        let unfinished = |state| matches!(state, State::Failed | State::Cancelled);
-        if self.runner.jobs.iter().any(|job| unfinished(job.state)) {
-            hints.push(("R", "retry failed"));
+        if self.runner.is_done() {
+            hints.push(("u", "update all"));
         }
         if self.change_to_open(news).is_some() {
             hints.push(("enter", "release notes"));
@@ -185,8 +183,12 @@ impl RunView {
         if !lines.is_empty() {
             return lines;
         }
+        if !self.runner.has_run() {
+            let all = ["u".magenta(), " updates everything, ".dim()];
+            let one = ["r".magenta(), " only the step you select".dim()];
+            return vec![Line::from_iter(all.into_iter().chain(one))];
+        }
         let status = match () {
-            () if !self.runner.has_run() => "r updates everything, or only the step you select",
             () if !self.runner.is_done() => "nothing yet",
             () if report::all_quiet(&self.runner) => "everything is up to date",
             () => "nothing changed",

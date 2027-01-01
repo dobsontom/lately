@@ -29,10 +29,10 @@ const FAILURE_LINES: usize = 12;
 
 const RUN_HELP: &[Hint] = &[
     ("tab", "switch between the update and the changes"),
-    ("enter", "read what the selected step brought"),
+    ("u", "update everything"),
+    ("r", "run the selected step, for the first time or again"),
     ("x", "cancel the selected step"),
-    ("r", "run the selected step, or all of them from the summary"),
-    ("R", "run again whatever failed or was cancelled"),
+    ("enter", "read what the selected step brought"),
 ];
 const HELP: &[Hint] = &[
     ("j k", "select, or scroll the text once inside it"),
@@ -182,7 +182,7 @@ impl App {
                 self.changes.selected = Some(change);
                 self.show(View::Changes);
             }
-            (KeyCode::Char('r' | 'R'), View::Run) if self.quit == Quit::Stopping => {
+            (KeyCode::Char('u' | 'r'), View::Run) if self.quit == Quit::Stopping => {
                 return Err("stopping, so nothing more is started".into());
             }
             (_, View::Run) => return self.run.press(key),
