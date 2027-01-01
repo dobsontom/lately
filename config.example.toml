@@ -18,7 +18,9 @@ source = "https://crates.io/api/v1/crates/{name}"
 [npm]
 versions = "npm ls --global --depth=0"
 source = "https://registry.npmjs.org/{name}/latest"
-update = "npm update --global"
+# Leaves out npm itself, as npm 12 skips install scripts that some packages need.
+update = '''npm ls --global --depth=0 --parseable | sed -n 's|.*/node_modules/||p' |
+  grep -vx npm | xargs -r npm update --global'''
 
 [uv]
 versions = "uv tool list 2>/dev/null"
