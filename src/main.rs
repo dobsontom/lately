@@ -47,6 +47,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// Run the update of every tool that has one, and show what they changed.
+    #[command(visible_aliases = ["up", "upgrade"])]
     Update,
 }
 
