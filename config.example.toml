@@ -59,6 +59,15 @@ update = '''nvim --headless '+lua require("lazy.core.config").options.headless.p
   '+Lazy! update' \
   '+lua if require("lazy.manage.checker").has_errors() then vim.cmd.cquit() end' +qa'''
 
+[nvim-pack]
+when = "test -d ~/.local/share/nvim/site/pack/core/opt"
+clones = "~/.local/share/nvim/site/pack/core/opt/*"
+after = "brew"
+# Neovim exits with 0 even if a plugin fails, and `vim.pack` only says so in its log.
+update = '''nvim --headless '+lua vim.pack.update(nil, { force = true })' \
+  '+execute "edit +$" stdpath("log") .. "/nvim-pack.log"' '+?^=* Update ?' \
+  '+if search("^# Error", "W") | .,/^# Update\|\%$/print | cquit | endif' +qa'''
+
 [tmux-plugins]
 when = "test -d ~/.tmux/plugins/tpm || test -d ~/.config/tmux/plugins/tpm"
 clones = ["~/.tmux/plugins/*", "~/.config/tmux/plugins/*"]
