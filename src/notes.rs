@@ -95,7 +95,15 @@ fn from_clone(clone: &Path, change: &Change, new: &str) -> Result<(String, Strin
         (Some(repo), None) => repo.url(),
         (None, _) => web_address(remote.trim()),
     };
-    Ok((text, url))
+    Ok((commit_list(&text), url))
+}
+
+fn commit_list(titles: &str) -> String {
+    let titles = titles.trim();
+    if titles.is_empty() {
+        return String::new();
+    }
+    format!("# Commits\n\n- {}", titles.replace('\n', "\n- "))
 }
 
 fn web_address(remote: &str) -> String {
@@ -163,7 +171,7 @@ fn from_project(tool: &Tool, change: &Change, installed: &str) -> Result<(String
     if let Some(old_tag) = old_tag
         && releases.iter().all(|release| letters(body(release)) < TOO_FEW)
     {
-        text += &repo.commits(old_tag, new_tag)?.join("\n");
+        text += &commit_list(&repo.commits(old_tag, new_tag)?.join("\n"));
         url = repo.compare_url(old_tag, new_tag);
     }
     Ok((text, url))

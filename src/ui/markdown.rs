@@ -145,8 +145,13 @@ fn wrapped(line: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let mut start = " ".repeat(line.len() - text.len());
     let mut words = text;
     if is_bullet || is_number {
-        start = format!("{start}{} ", if is_bullet { "•" } else { marker });
         words = text[marker.len()..].trim_start();
+        let drawn = match () {
+            () if is_number => marker,
+            () if start.len() < 2 => "•",
+            () => "◦",
+        };
+        start = format!("{start}{drawn} ");
     }
     let indent = start.chars().count();
     let mut line = Span::styled(start, style).into();
@@ -235,7 +240,7 @@ mod tests {
         let wrapped = [
             "• one two",
             "  three",
-            "  • four",
+            "  ◦ four",
             "    five",
             "    six",
             "10. seven",
