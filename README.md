@@ -57,7 +57,7 @@ $ lately update
 ✓ 3 updated · 2.0s · lately for details
 ```
 
-Without a terminal, `lately` prints the changes you haven't read, and `lately NAME` prints the
+Without a terminal, `lately` prints what is new since you last looked, and `lately NAME` prints the
 release notes for the last change to that package. `lately update` exits with 1 if anything failed.
 
 ## Configuration

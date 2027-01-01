@@ -177,7 +177,8 @@ impl ChangesView {
             None => vec!["fetching…".dim().into()],
         });
         let change = &item.change;
-        let title = format!("{} {} · {}", change.name, change.versions(), change.tool);
+        let (name, tool, age) = (&change.name, &change.tool, text::age(change.time));
+        let title = format!("{name} {} · {tool} · {age}", change.versions());
         self.notes.draw(frame, right, &title, lines, false);
     }
 
@@ -189,7 +190,8 @@ impl ChangesView {
         for i in self.shown(news) {
             let item = &news.items[i];
             let change = &item.change;
-            let its_section = text::age(change.time);
+            let is_new = news.unread().contains(&i);
+            let its_section = if is_new { "new".into() } else { text::age(change.time) };
             if its_section != section {
                 if !rows.is_empty() {
                     rows.push(Line::default());
@@ -205,7 +207,6 @@ impl ChangesView {
                 () if matches!(item.explanation.get(), Some(Ok(_))) => "✦".magenta(),
                 () if item.notes.is_waiting() => spinner().cyan(),
                 () if item.is_breaking() => "!".yellow().bold(),
-                () if news.unread().contains(&i) => "•".cyan(),
                 () => " ".into(),
             };
             let room = width.saturating_sub(change.name.chars().count() + 3);

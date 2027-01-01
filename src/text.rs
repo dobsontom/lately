@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anstream::adapter::strip_str;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use jiff::{Timestamp, ZonedDateTime};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, StyledGrapheme};
 
@@ -67,15 +67,13 @@ pub fn duration(time: Duration) -> String {
 }
 
 pub fn age(time: Timestamp) -> String {
-    const RECENT: SignedDuration = SignedDuration::from_mins(15);
     let day = time.to_zoned_datetime(TimeZone::system()).date();
-    let now = ZonedDateTime::now();
-    match (now.date() - day).get_days() {
-        _ if now.timestamp().duration_since(time) < RECENT => "recent".into(),
+    let today = ZonedDateTime::now().date();
+    match (today - day).get_days() {
         0 => "today".into(),
         1 => "yesterday".into(),
         days @ 2..7 => format!("{days} days ago"),
-        _ if day.year() == now.year() => day.strftime("%a %-d %b").to_string(),
+        _ if day.year() == today.year() => day.strftime("%a %-d %b").to_string(),
         _ => day.strftime("%-d %b %Y").to_string(),
     }
 }

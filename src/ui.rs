@@ -10,8 +10,8 @@ use std::time::Duration;
 use anyhow::Result;
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Stylize;
-use ratatui::text::Line;
+use ratatui::style::{Style, Stylize};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
@@ -221,9 +221,7 @@ impl App {
             Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)])
                 .areas(area);
         frame.render_widget(self.header(), header);
-        if self.has_updates() {
-            frame.render_widget(self.tabs().right_aligned(), header);
-        }
+        frame.render_widget(self.tabs().right_aligned(), header);
         match self.view {
             _ if self.prompt == Prompt::Help => self.draw_help(frame, body),
             View::Run => self.run.draw(frame, body, &self.news),
@@ -261,18 +259,25 @@ impl App {
         };
         if let Some(doing) = doing {
             spans.extend([format!("{} ", spinner()).cyan(), doing.dim()]);
-        } else if !runner.has_run() && !self.news.unread().is_empty() {
-            spans.push(format!("{} unread", self.news.unread().len()).dim());
         }
         Line::from(spans)
     }
 
     fn tabs(&self) -> Line<'static> {
-        let tab = |view, label: &'static str| {
-            let label = format!(" {label} ");
-            if self.view == view { label.bold().reversed() } else { label.dim() }
+        let open = Style::new().bold().reversed();
+        let tab = |view, label: Span<'static>| {
+            if self.view == view { label.style(open) } else { label }
         };
-        Line::from(vec![tab(View::Run, "Update"), " ".into(), tab(View::Changes, "Changes")])
+        let mut spans = Vec::new();
+        if self.has_updates() {
+            spans.extend([tab(View::Run, " update ".dim()), " ".into()]);
+        }
+        spans.push(tab(View::Changes, " changes ".dim()));
+        let new = self.news.unread().len();
+        if new > 0 {
+            spans.push(tab(View::Changes, format!("· {new} new ").cyan()));
+        }
+        Line::from(spans)
     }
 
     fn draw_help(&self, frame: &mut Frame, area: Rect) {
