@@ -184,6 +184,7 @@ impl RunView {
             };
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
                 (State::Idle, _) | (State::Waiting, []) => "".into(),
+                (State::Waiting, _) if job.tool.is_check => "last".dim(),
                 (State::Waiting, [name]) => format!("after {name}").dim(),
                 (State::Waiting, names) => format!("after {} more", names.len()).dim(),
                 (State::Running, _) => duration(job.elapsed).dim(),
