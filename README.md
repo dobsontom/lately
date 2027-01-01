@@ -2,7 +2,7 @@
 
 # Lately
 
-_"I have of late, but wherefore I know not ..."_
+_“I have of late, but wherefore I know not …”_
 
 Update all your developer tools with one command, and know what each release means for your config.
 
