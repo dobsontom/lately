@@ -43,6 +43,15 @@ source = "https://pypi.org/pypi/{name}/json"
 after = "brew"
 update = "uv tool upgrade --all"
 
+[uv-pythons]
+# uv keeps the versions it replaces, and lists the newest first.
+versions = '''uv python list --only-installed --managed-python |
+  sed -nE 's/^cpython-(([0-9]+\.[0-9]+)[^+-]*)([^-]*).*/python@\2\3 \1/p' | awk '!seen[$1]++' '''
+source = "https://github.com/python/cpython"
+changelog = "Misc/NEWS.d/{version}.rst"
+after = "brew"
+update = "uv python upgrade"
+
 [gh-extensions]
 versions = "gh extension list | cut -f 2,3"
 source = "https://github.com/{name}"
