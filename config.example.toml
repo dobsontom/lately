@@ -62,8 +62,9 @@ update = "~/.tmux/plugins/tpm/bin/update_plugins all"
 [vscode-extensions]
 # In WSL, `code` is the one installed in Windows.
 when = 'test -z "$WSL_DISTRO_NAME"'
-versions = "code --list-extensions --show-versions"
-source = "https://open-vsx.org/api/-/query?extensionId={name}"
+# Config checks look for what follows the slash: the extension, not its publisher.
+versions = "code --list-extensions --show-versions | sed 's|[.]|/|'"
+source = "https://open-vsx.org/api/{name}"
 update = "code --update-extensions"
 
 [rust]
