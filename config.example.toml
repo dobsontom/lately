@@ -49,11 +49,15 @@ source = "https://github.com/{name}"
 after = "brew"
 update = "gh extension upgrade --all"
 
-[nvim-plugins]
+[nvim-lazy]
 when = "test -d ~/.local/share/nvim/lazy"
 clones = "~/.local/share/nvim/lazy/*"
 after = "brew"
-update = "nvim --headless '+Lazy! update' +qa"
+# Neovim exits with 0 even if a plugin fails, and lazy.nvim misses failed downloads unless `process`
+# is off.
+update = '''nvim --headless '+lua require("lazy.core.config").options.headless.process = false' \
+  '+Lazy! update' \
+  '+lua if require("lazy.manage.checker").has_errors() then vim.cmd.cquit() end' +qa'''
 
 [tmux-plugins]
 clones = "~/.tmux/plugins/*"
