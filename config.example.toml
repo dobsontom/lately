@@ -57,7 +57,8 @@ versions = "claude plugin list | awk -v RS= '/Scope: user/ { print $2, $4 }'"
 after = "brew"
 # A plugin in ~/.claude/skills has no marketplace to update from.
 update = '''claude plugin marketplace update; refreshed=$?
-  claude plugin list | awk -v RS= '/Scope: user/ && $2 !~ /@skills-dir$/ { print $2 }' |
+  plugins=$(claude plugin list) || exit
+  echo "$plugins" | awk -v RS= '/Scope: user/ && $2 !~ /@skills-dir$/ { print $2 }' |
   xargs -rn 1 claude plugin update --scope user && exit $refreshed'''
 
 [gh-extensions]
