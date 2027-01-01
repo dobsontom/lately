@@ -196,7 +196,7 @@ impl Runner {
             match job.state {
                 State::Running => self.poll(i, news),
                 State::Waiting if !job.is_looking(news) && self.waits_for(i).is_empty() => {
-                    // Another lately can have recorded changes since.
+                    // Another Lately can have recorded changes since.
                     news.reload();
                     self.start(i, news.items.len());
                 }

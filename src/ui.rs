@@ -93,7 +93,7 @@ impl App {
     pub fn new(news: News, mut runner: Runner, filter: String, starter: Option<PathBuf>) -> App {
         runner.refusal = starter.map(|config| {
             let config = config.display();
-            format!("read your new config, then reopen lately to run its updates: {config}")
+            format!("read your new config, then reopen Lately to run its updates: {config}")
         });
         let view = if runner.is_done() { View::Changes } else { View::Run };
         App {

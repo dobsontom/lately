@@ -1,30 +1,36 @@
-# lately
+# Lately
+
+Update all your developer tools at once, and see what each release means for your config.
 
 [![crates.io](https://img.shields.io/crates/v/lately)](https://crates.io/crates/lately)
 [![CI](https://img.shields.io/github/actions/workflow/status/dobsontom/lately/ci.yml?branch=main&label=CI)](https://github.com/dobsontom/lately/actions/workflows/ci.yml)
 
-Update all your command-line tools at once, and see what changed.
+Lately runs any update that has a command, from Homebrew to Neovim plugins to DBeaver, then shows
+you what changed beside the release notes.
 
-[Installation](#installation) • [Usage](#usage) • [Configuration](#configuration)
-
-One command runs every package manager you use, then shows you the release notes. Breaking changes
-are marked, and a language model can tell you what a release means for your own config:
+Press <kbd>c</kbd>, and a language model of your choice checks them against your own config, and
+tells you what to change:
 
 ![Twelve tools updating side by side, then the release notes for what changed, with a breaking change marked](assets/demo.svg)
 
+[Installation](#installation) • [Usage](#usage) • [Configuration](#configuration)
+
 ## Features
 
-- Updates anything that a command can: package managers, plugins, or your own scripts. Adding one
-  takes a few lines of config.
+- Treats a tool you add like any other. Give it a command that lists versions and a link to a GitHub
+  repo, and it gets release notes and config checks too.
+- Finds the release notes for every version since the one you had, from the project's GitHub
+  releases, its changelog, or its commits, and marks likely breaking changes.
+- [Checks your config](#checking-your-config) with any language model that has a command. Lately
+  finds the parts about the tool, and the model says which settings to change and which new features
+  are worth adopting. Press <kbd>Shift</kbd>+<kbd>C</kbd> to check everything new at once. Nothing
+  is sent until you ask.
+- Runs a check of yours after every update, such as whether Neovim still opens. If it fails, you see
+  what has changed since it last passed.
+- Sees changes made outside it too, whether by you, another program, or a tool updating itself.
 - Runs updates side by side, in the order you need. You can cancel one or run it again while the
   others carry on.
-- Picks out the warnings from each update, and can check that things still work afterwards. If
-  something broke, it lists what has changed since the check last passed.
-- Sees changes made outside it too, whether by you, another program, or a tool updating itself.
-- Finds the release notes for every version since the one you had, from the project's GitHub
-  releases, its changelog, or its commits.
-- [Checks your config](#checking-your-config) with any language model that has a command, and sends
-  it nothing until you ask.
+- Picks out the warnings, and keeps the log of each tool's last update.
 
 ## Installation
 
@@ -38,6 +44,9 @@ You can also build it with `cargo install lately`, which needs Rust 1.91 or late
 with `cargo binstall lately`. Each [release](https://github.com/dobsontom/lately/releases/latest)
 has the binaries too, and a script that installs the right one.
 
+Start with `lately`. It writes a config for you to read through and edit, and records the versions
+you have, so that it can show what changes from then on.
+
 ## Usage
 
 | Command         | Does                                                        |
@@ -46,12 +55,10 @@ has the binaries too, and a script that installs the right one.
 | `lately NAME`   | shows only that tool, or packages with `NAME` in their name |
 | `lately update` | runs your updates, and shows what they changed              |
 
-Start with `lately`. It writes a config for you to read through and edit, and records the versions
-you have, so that it can show what changes from then on.
-
-Press `u` to run your updates, `m` to show older changes, and `?` to see the other keys and what the
-symbols mean. To copy from a log or some release notes, press `e` to open them in your `$EDITOR`.
-`lately up` and `lately upgrade` do the same as `lately update`.
+Press <kbd>u</kbd> to run your updates, <kbd>m</kbd> to show older changes, and <kbd>?</kbd> to see
+the other keys and what the symbols mean. To copy from a log or some release notes, press
+<kbd>e</kbd> to open them in your `$EDITOR`. `lately up` and `lately upgrade` do the same as
+`lately update`.
 
 An update leaves a summary behind when you close it:
 
@@ -137,9 +144,9 @@ The `[settings]` table is for everything that isn't about one tool:
 
 ![A list of new changes, with jj's open: a setting in the user's config has been removed, so it says to delete it](assets/changes.svg)
 
-With both `explain` and `config` set, press `c` to check whether the open release notes affect you,
-or `C` to check all those in the list that you haven't checked yet, newest first. Press `m` first to
-include older ones, or quit to stop.
+With both `explain` and `config` set, press <kbd>c</kbd> to check whether the open release notes
+affect you, or <kbd>Shift</kbd>+<kbd>C</kbd> to check all those in the list that you haven't checked
+yet, newest first. Press <kbd>m</kbd> first to include older ones, or quit to stop.
 
 Each check searches `config` for the package's name, or its `config_name`, as a whole word and
 without an ending such as `-nightly`. It sends the `explain` command:
@@ -152,13 +159,14 @@ Nothing is sent until you press one of those keys, or for a package that your co
 mention. Markdown is skipped, and files Git doesn't track are never sent, as that is where secrets
 tend to be. At most 300 kB of your config is sent, and the answer says so if there was more.
 
-Lately keeps the answers, and doesn't notice if your config changes. Press `c` to check one again.
+Lately keeps the answers, and doesn't notice if your config changes. Press <kbd>c</kbd> to check one
+again.
 
 ## Files
 
-Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each update, and the
-release notes and answers it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`,
-`XDG_STATE_HOME`, and `XDG_CACHE_HOME`.
+Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each tool's last
+update, and the release notes and answers it has fetched in `~/.cache/lately`. It follows
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME`.
 
 ## Troubleshooting
 
