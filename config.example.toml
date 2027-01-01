@@ -30,6 +30,13 @@ source = "https://pypi.org/pypi/{name}/json"
 after = "brew"
 update = "pipx upgrade-all"
 
+[pnpm]
+when = "pnpm bin --global"
+versions = "pnpm ls --global --depth=0"
+source = "https://registry.npmjs.org/{name}/latest"
+after = "brew"
+update = "pnpm update --global --latest"
+
 [uv]
 versions = "uv tool list 2>/dev/null"
 source = "https://pypi.org/pypi/{name}/json"
