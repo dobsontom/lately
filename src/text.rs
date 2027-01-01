@@ -18,10 +18,13 @@ pub fn clean(text: &str) -> String {
 }
 
 pub fn notice(line: &str) -> Option<Color> {
-    let (word, _) = line.split_once([':', ' '])?;
+    let line = line.strip_prefix("npm ").unwrap_or(line);
+    let (word, rest) = line.split_once([':', ' '])?;
     match word {
         "error" | "Error" | "ERROR" | "✗" => Some(Color::Red),
-        "note" | "warning" | "Warning" | "WARNING" | "WARN" | "W" => Some(Color::Yellow),
+        // npm prints these for dependencies too, which a user can't change.
+        "warn" | "WARN" if rest.starts_with("deprecated ") => None,
+        "note" | "warning" | "Warning" | "WARNING" | "warn" | "WARN" | "W" => Some(Color::Yellow),
         _ => None,
     }
 }
@@ -110,7 +113,11 @@ mod tests {
     #[test]
     fn only_lines_that_open_with_a_warning_are_notices() {
         assert_eq!(notice("error: no space left"), Some(Color::Red));
+        assert_eq!(notice("npm error code EACCES"), Some(Color::Red));
         assert_eq!(notice("Warning: foo 1.2 is deprecated"), Some(Color::Yellow));
+        assert_eq!(notice("npm warn install-scripts opencode-ai@1.19.6"), Some(Color::Yellow));
+        assert_eq!(notice("npm warn deprecated glob@10.5.0: Old versions"), None);
+        assert_eq!(notice("npm WARN deprecated glob@7.2.3: Glob versions"), None);
         assert_eq!(notice("errors were found"), None);
         assert_eq!(notice("  18.30.0 -> 18.30.1 "), None);
     }
