@@ -60,8 +60,11 @@ update = '''nvim --headless '+lua require("lazy.core.config").options.headless.p
   '+lua if require("lazy.manage.checker").has_errors() then vim.cmd.cquit() end' +qa'''
 
 [tmux-plugins]
-clones = "~/.tmux/plugins/*"
-update = "~/.tmux/plugins/tpm/bin/update_plugins all"
+when = "test -d ~/.tmux/plugins/tpm || test -d ~/.config/tmux/plugins/tpm"
+clones = ["~/.tmux/plugins/*", "~/.config/tmux/plugins/*"]
+# `update_plugins` exits with 0 even if a plugin fails.
+update = '''{ PATH=~/.config/tmux/plugins/tpm/bin:~/.tmux/plugins/tpm/bin:$PATH update_plugins all \
+  || echo 'update fail'; } 2>&1 | tee -a /dev/stderr | { ! grep 'update fail$'; }'''
 
 [vscode-extensions]
 # In WSL, `code` is the one installed in Windows.
