@@ -3,19 +3,21 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 
 use crate::config::{Config, Tool};
-use crate::explain::explain;
+use crate::explain::{self, Explanation};
 use crate::history::{Change, Store};
 use crate::notes::{self, Notes};
 use crate::versions::{self, Versions};
 
 const AT_ONCE: usize = 8;
+/// Fewer, since each can start a program as large as a language model's client.
+const EXPLAINED_AT_ONCE: usize = 4;
 /// How many unread changes have their notes fetched before they are opened, to
 /// mark the breaking ones.
 const AHEAD: usize = 20;
-/// How many of the latest changes have their saved notes read with them, so the
+/// How many of the newest changes are loaded with their saved notes, so the
 /// breaking ones stay marked once they are no longer new.
 const MARKED: usize = 200;
 
@@ -24,8 +26,20 @@ type Answer<T> = Arc<OnceLock<Result<T, String>>>;
 pub struct Pending<T>(Option<Answer<T>>);
 
 impl<T> Pending<T> {
+    fn kept(answer: Option<T>) -> Pending<T> {
+        Pending(answer.map(|answer| Arc::new(OnceLock::from(Ok(answer)))))
+    }
+
     pub fn get(&self) -> Option<&Result<T, String>> {
         self.0.as_ref()?.get()
+    }
+
+    pub fn value(&self) -> Option<&T> {
+        self.get()?.as_ref().ok()
+    }
+
+    pub fn has_failed(&self) -> bool {
+        matches!(self.get(), Some(Err(_)))
     }
 
     pub fn is_asked(&self) -> bool {
@@ -40,7 +54,7 @@ impl<T> Pending<T> {
 pub struct Item {
     pub change: Change,
     pub notes: Pending<Notes>,
-    pub explanation: Pending<String>,
+    pub explanation: Pending<Explanation>,
 }
 
 impl Item {
@@ -54,7 +68,11 @@ impl Item {
     }
 
     pub fn is_breaking(&self) -> bool {
-        self.can_break() && matches!(self.notes.get(), Some(Ok(Notes { is_breaking: true, .. })))
+        self.can_break() && self.notes.value().is_some_and(|notes| notes.is_breaking)
+    }
+
+    pub fn affects_config(&self) -> bool {
+        self.explanation.value().is_some_and(|explanation| explanation.affects_config)
     }
 }
 
@@ -67,6 +85,10 @@ pub struct News {
     pub items: Vec<Item>,
     first_unread: usize,
     read: usize,
+    /// All that have been asked about since the last time none were waiting.
+    explained: Vec<usize>,
+    /// The next to start is last.
+    to_explain: Vec<usize>,
 }
 
 impl News {
@@ -79,6 +101,8 @@ impl News {
             items: Vec::new(),
             first_unread: 0,
             read: 0,
+            explained: Vec::new(),
+            to_explain: Vec::new(),
         };
         news.reload();
         let seen = store.seen();
@@ -131,9 +155,11 @@ impl News {
         let known = self.items.len();
         let new = self.store.history().into_iter().skip(known);
         self.items.extend(new.map(Item::new));
+        for item in &mut self.items[known..] {
+            item.explanation = Pending::kept(explain::kept(self.config, &item.change));
+        }
         for item in self.items[known..].iter_mut().rev().take(MARKED) {
-            let kept = notes::kept(self.config, &item.change);
-            item.notes.0 = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
+            item.notes = Pending::kept(notes::kept(self.config, &item.change));
         }
     }
 
@@ -173,6 +199,12 @@ impl News {
         for i in next {
             self.fetch(i);
         }
+        let (over, asked) = self.explain_progress();
+        let running = asked - over - self.to_explain.len();
+        for _ in running..EXPLAINED_AT_ONCE {
+            let Some(i) = self.to_explain.pop() else { break };
+            self.start_explaining(i);
+        }
     }
 
     pub fn fetch(&mut self, i: usize) -> Answer<Notes> {
@@ -181,13 +213,41 @@ impl News {
         Arc::clone(notes.0.get_or_insert_with(|| start(move || notes::fetch(config, &change))))
     }
 
-    pub fn explain(&mut self, i: usize) {
+    /// Ahead of any still to start, since these were asked about last. None can be
+    /// waiting already, or `tick` would miscount those running.
+    pub fn explain(&mut self, items: &[usize]) {
+        if self.explained().is_some() {
+            self.explained.clear();
+        }
+        for &i in items.iter().rev() {
+            self.items[i].explanation = Pending(Some(Answer::default()));
+            if !self.explained.contains(&i) {
+                self.explained.push(i);
+            }
+            self.to_explain.push(i);
+        }
+    }
+
+    fn start_explaining(&mut self, i: usize) {
         let notes = self.fetch(i);
         let (config, change) = (self.config, self.items[i].change.clone());
         self.items[i].explanation.0 = Some(start(move || {
-            let notes = notes.wait().as_ref().map_err(|error| anyhow!("{error}"))?;
-            explain(config, &change, notes)
+            let explanation = explain::explain(config, &change, &notes)?;
+            explain::keep(config, &change, &explanation);
+            Ok(explanation)
         }));
+    }
+
+    /// How many were answered, and how many were asked about.
+    pub fn explain_progress(&self) -> (usize, usize) {
+        let is_over = |i: &&usize| !self.items[**i].explanation.is_waiting();
+        (self.explained.iter().filter(is_over).count(), self.explained.len())
+    }
+
+    /// Those last asked about, once every one has been answered.
+    pub fn explained(&self) -> Option<impl Iterator<Item = &Item>> {
+        let (over, asked) = self.explain_progress();
+        (over == asked).then(|| self.explained.iter().map(|&i| &self.items[i]))
     }
 }
 

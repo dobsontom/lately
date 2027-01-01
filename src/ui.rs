@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
-use crate::news::News;
+use crate::news::{Item, News};
 use crate::report;
 use crate::runner::{Runner, State};
 use changes::ChangesView;
@@ -41,7 +41,8 @@ const HELP: &[Hint] = &[
     ("^d/^u", "scroll by half a page"),
     ("g/G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),
-    ("e", "ask what in them affects your config"),
+    ("c", "check if the selected change affects your config"),
+    ("C", "check every unchecked change in the list"),
     ("/", "filter the changes by name or tool"),
     ("esc", "go back, or clear the filter"),
     ("q", "quit"),
@@ -249,10 +250,16 @@ impl App {
         if !runner.is_done() {
             return self.run.progress();
         }
+        let Some(explained) = self.news.explained() else {
+            return self.thinking();
+        };
         let mut spans = vec![concat!(" ", env!("CARGO_PKG_NAME"), "  ").bold()];
         if runner.has_run() {
             spans.extend(report::verdict(runner, &self.news).spans);
             spans.push("  ".into());
+        }
+        if self.view == View::Changes {
+            spans.extend(affected(&explained.collect::<Vec<_>>()));
         }
         let doing = match () {
             () if self.news.is_looking() => Some("looking at what is installed"),
@@ -261,6 +268,15 @@ impl App {
         };
         if let Some(doing) = doing {
             spans.extend([format!("{} ", spinner()).cyan(), doing.dim()]);
+        }
+        Line::from(spans)
+    }
+
+    fn thinking(&self) -> Line<'static> {
+        let mut spans = vec![" thinking  ".bold(), spinner().magenta()];
+        let (over, asked) = self.news.explain_progress();
+        if asked > 1 {
+            spans.push(format!(" {over}/{asked}").bold());
         }
         Line::from(spans)
     }
@@ -295,7 +311,8 @@ impl App {
             Line::default(),
             "symbols".bold().into(),
             line("!".yellow().bold(), "a likely breaking change, or a step's warning"),
-            line("✦".magenta(), "a change with an answer about your config"),
+            line("✦".magenta(), "a change that affects your config"),
+            line("?".yellow().bold(), "a change that could not be checked against your config"),
         ]);
         lines
     }
@@ -352,6 +369,25 @@ impl App {
         }
         fit_hints(hints, width)
     }
+}
+
+/// Nothing for a single one, whose answer is already on screen.
+fn affected(explained: &[&Item]) -> Vec<Span<'static>> {
+    if explained.len() < 2 {
+        return Vec::new();
+    }
+    let failed = explained.iter().filter(|item| item.explanation.has_failed()).count();
+    let checked = explained.len() - failed;
+    let mut spans = match explained.iter().filter(|item| item.affects_config()).count() {
+        _ if checked == 0 => Vec::new(),
+        0 => vec![format!("none of {checked} affect your config  ").dim()],
+        1 => vec!["✦".magenta(), format!(" 1 of {checked} affects your config  ").into()],
+        some => vec!["✦".magenta(), format!(" {some} of {checked} affect your config  ").into()],
+    };
+    if failed > 0 {
+        spans.extend(["?".yellow().bold(), format!(" {failed} could not be checked  ").into()]);
+    }
+    spans
 }
 
 fn hint(key: &str, does: &str) -> [Span<'static>; 2] {

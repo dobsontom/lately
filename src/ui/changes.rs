@@ -16,6 +16,7 @@ use crate::text;
 use crate::versions::short;
 
 const LIST_WIDTH: u16 = 44;
+const ANSWER_WIDTH: usize = 80;
 /// How long a selection rests before its notes are fetched, so moving down the
 /// list does not fetch everything on the way.
 const REST: Duration = Duration::from_millis(200);
@@ -71,8 +72,9 @@ impl ChangesView {
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.select_by(1, news),
             KeyCode::Up | KeyCode::Char('k') => self.select_by(-1, news),
+            KeyCode::Char('c') => return self.explain(news),
+            KeyCode::Char('C') => return self.explain_all(news),
             KeyCode::Char('o') => return self.open_in_browser(news),
-            KeyCode::Char('e') => return self.explain(news),
             _ => {}
         }
         Ok(())
@@ -85,11 +87,40 @@ impl ChangesView {
         self.selected = shown.get(at.saturating_add_signed(by)).copied().or(selected);
     }
 
+    fn explain(&mut self, news: &mut News) -> Result<(), String> {
+        needs_explain(news)?;
+        let selected = self.selected(news).filter(|&i| !news.items[i].notes.has_failed());
+        let i = selected.ok_or("there are no release notes to check")?;
+        if !news.items[i].explanation.is_waiting() {
+            news.explain(&[i]);
+        }
+        self.notes.reset();
+        Ok(())
+    }
+
+    fn explain_all(&self, news: &mut News) -> Result<(), String> {
+        needs_explain(news)?;
+        let unexplained = self.unexplained(news);
+        if unexplained.is_empty() {
+            return Err("there is nothing left to check".into());
+        }
+        news.explain(&unexplained);
+        Ok(())
+    }
+
+    fn unexplained(&self, news: &News) -> Vec<usize> {
+        let mut shown = self.shown(news);
+        shown.retain(|&i| {
+            let Item { change, notes, explanation } = &news.items[i];
+            let is_left = !explanation.is_asked() || explanation.has_failed();
+            is_left && change.new.is_some() && !notes.has_failed()
+        });
+        shown
+    }
+
     fn open_in_browser(&self, news: &News) -> Result<(), String> {
-        let selected = self.selected(news).map(|i| &news.items[i]);
-        let Some(Ok(notes)) = selected.and_then(|item| item.notes.get()) else {
-            return Err("there are no release notes to open".into());
-        };
+        let notes = self.selected(news).and_then(|i| news.items[i].notes.value());
+        let notes = notes.ok_or("there are no release notes to open")?;
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         Command::new(opener)
             .arg(&notes.url)
@@ -99,20 +130,6 @@ impl ChangesView {
             .spawn()
             .map(drop)
             .map_err(|error| format!("could not run {opener}: {error}"))
-    }
-
-    fn explain(&mut self, news: &mut News) -> Result<(), String> {
-        if news.config.settings.explain.is_none() {
-            return Err("set `explain` in the config to ask what affects yours".into());
-        }
-        let has_notes = |i: &usize| !matches!(news.items[*i].notes.get(), Some(Err(_)));
-        let selected = self.selected(news).filter(has_notes);
-        let i = selected.ok_or("there are no release notes to explain")?;
-        if !news.items[i].explanation.is_waiting() {
-            news.explain(i);
-        }
-        self.notes.reset();
-        Ok(())
     }
 
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
@@ -139,17 +156,24 @@ impl ChangesView {
         if news.items.is_empty() {
             return hints;
         }
-        let selected = self.selected(news).map(|i| &news.items[i]);
-        if let Some(item) = selected
-            && matches!(item.notes.get(), Some(Ok(_)))
-        {
-            if news.config.settings.explain.is_some() && !item.explanation.is_asked() {
-                hints.push(("e", "ask what affects your config"));
+        let open = self.selected(news);
+        let selected = open.map(|i| &news.items[i]).filter(|item| item.notes.value().is_some());
+        if needs_explain(news).is_ok() {
+            if let Some(item) = selected
+                && !item.explanation.is_waiting()
+            {
+                let is_asked = item.explanation.is_asked();
+                hints.push(("c", if is_asked { "check again" } else { "check against config" }));
             }
-            hints.push(("o", "open in browser"));
+            if self.unexplained(news).iter().any(|&i| Some(i) != open) {
+                hints.push(("C", "check all"));
+            }
         }
         if !self.filter.is_empty() {
-            hints.push(("esc", "clear the filter"));
+            hints.push(("esc", "clear filter"));
+        }
+        if selected.is_some() {
+            hints.push(("o", "open in browser"));
         }
         hints.extend(self.notes.hints());
         hints.push(("/", "filter"));
@@ -202,21 +226,27 @@ impl ChangesView {
             if Some(i) == selected {
                 self.list.select(Some(rows.len()));
             }
-            let icon = match () {
+            let check = match () {
                 () if item.explanation.is_waiting() => spinner().magenta(),
-                () if matches!(item.explanation.get(), Some(Ok(_))) => "✦".magenta(),
-                () if item.notes.is_waiting() => spinner().cyan(),
-                () if item.is_breaking() => "!".yellow().bold(),
+                () if item.affects_config() => "✦".magenta(),
+                () if item.explanation.has_failed() => "?".yellow().bold(),
                 () => " ".into(),
             };
-            let room = width.saturating_sub(change.name.chars().count() + 3);
+            let breaking = match () {
+                () if item.is_breaking() => "!".yellow().bold(),
+                () if item.notes.is_waiting() && !item.explanation.is_waiting() => spinner().cyan(),
+                () => " ".into(),
+            };
+            let room = width.saturating_sub(change.name.chars().count() + 4);
             let detail = match (change.summary(), &change.new) {
                 (summary, Some(new)) if summary.chars().count() > room => {
                     format!("→ {}", short(new))
                 }
                 (summary, _) => summary,
             };
-            rows.push(row(icon, &change.name, &detail.dim(), width));
+            let mut line = row(check, &change.name, &detail.dim(), width.saturating_sub(1));
+            line.spans.insert(0, breaking);
+            rows.push(line);
         }
         let title = match self.filter.as_str() {
             "" => "changes".to_string(),
@@ -228,18 +258,26 @@ impl ChangesView {
     }
 }
 
+fn needs_explain(news: &News) -> Result<(), String> {
+    let settings = &news.config.settings;
+    if settings.explain.is_none() || settings.config.is_empty() {
+        return Err("set `explain` and `config` in [settings] to check against your config".into());
+    }
+    Ok(())
+}
+
 fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
     let bar = "▎ ".magenta();
-    let inner = width.saturating_sub(bar.width());
+    let inner = width.saturating_sub(bar.width()).min(ANSWER_WIDTH);
     let answer: Vec<Line> = match item.explanation.get() {
         None if item.explanation.is_waiting() => {
-            vec![Line::from(vec![spinner().magenta(), " reading these beside your config".dim()])]
+            vec![Line::from(vec![spinner().magenta(), " checking against your config".dim()])]
         }
         None => return Vec::new(),
         Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
-        Some(Ok(text)) => markdown::lines(text, "", inner),
+        Some(Ok(explanation)) => markdown::lines(&explanation.text, "", inner),
     };
-    let mut lines = vec!["what this means for your config".magenta().bold().into()];
+    let mut lines = vec!["effect on your config".magenta().bold().into(), Line::default()];
     lines.extend(answer.into_iter().flat_map(|line| text::wrap(line, 0, inner)));
     for line in &mut lines {
         line.spans.insert(0, bar.clone());

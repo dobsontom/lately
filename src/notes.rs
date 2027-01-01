@@ -4,8 +4,6 @@ mod github;
 mod version;
 
 use std::cmp::Reverse;
-use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -15,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, Tool};
 use crate::history::Change;
 use crate::text::clean;
-use crate::{paths, shell, versions};
+use crate::{cache, shell, versions};
 pub use breaking::is_breaking;
 pub use changelog::is_fence;
 use github::{Release, Repo};
@@ -36,8 +34,7 @@ pub struct Notes {
 }
 
 pub fn kept(config: &Config, change: &Change) -> Option<Notes> {
-    let file = cache_file(config.tool(&change.tool)?, change);
-    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    cache::read(&file(config.tool(&change.tool)?, change))
 }
 
 pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
@@ -47,23 +44,13 @@ pub fn fetch(config: &Config, change: &Change) -> Result<Notes> {
     let tool = config.tool(&change.tool);
     let tool = tool.with_context(|| format!("[{}] is no longer in the config", change.tool))?;
     let notes = find(tool, change)?;
-    let file = cache_file(tool, change);
-    let folder = file.parent().unwrap_or(&file);
-    // Without a cache it is only slower.
-    let _ = fs::create_dir_all(folder)
-        .and_then(|()| fs::write(&file, serde_json::to_string(&notes).unwrap_or_default()));
+    cache::write(&file(tool, change), &notes);
     Ok(notes)
 }
 
-/// Named for all that the notes depend on, so a change to where the config finds
-/// them, or a new release of this program, fetches them again.
-fn cache_file(tool: &Tool, change: &Change) -> PathBuf {
-    let mut hasher = DefaultHasher::new();
+fn file(tool: &Tool, change: &Change) -> PathBuf {
     let name = &change.name;
-    let config = (tool.source(name), tool.changelog(name));
-    (&change.tool, &change.old, &change.new, config, env!("CARGO_PKG_VERSION")).hash(&mut hasher);
-    let file = format!("{}-{:016x}.json", name.replace('/', "-"), hasher.finish());
-    paths::cache_dir().join("notes").join(file)
+    cache::file("notes", change, (tool.source(name), tool.changelog(name)))
 }
 
 fn find(tool: &Tool, change: &Change) -> Result<Notes> {
