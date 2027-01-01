@@ -29,11 +29,14 @@ ureq = { version = "3.6.1", features = ["platform-verifier"] }
 [lints.cargo]
 redundant_homepage = "allow" # The Homebrew formula needs one.
 
-[lints.rust]
-unsafe_code = "deny"
-
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[lints.rust]
+unsafe_code = "deny"
 
 [profile.release]
 lto = "thin"
