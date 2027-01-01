@@ -15,6 +15,9 @@ const AT_ONCE: usize = 8;
 /// How many unread changes have their notes fetched before they are opened, to
 /// mark the breaking ones.
 const AHEAD: usize = 20;
+/// How many of the latest changes have their saved notes read with them, so the
+/// breaking ones stay marked once they are no longer new.
+const MARKED: usize = 200;
 
 type Answer<T> = Arc<OnceLock<Result<T, String>>>;
 
@@ -25,8 +28,12 @@ impl<T> Pending<T> {
         self.0.as_ref()?.get()
     }
 
+    pub fn is_asked(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn is_waiting(&self) -> bool {
-        self.0.is_some() && self.get().is_none()
+        self.is_asked() && self.get().is_none()
     }
 }
 
@@ -119,8 +126,13 @@ impl News {
     }
 
     pub fn reload(&mut self) {
-        let new = self.store.history().into_iter().skip(self.items.len());
+        let known = self.items.len();
+        let new = self.store.history().into_iter().skip(known);
         self.items.extend(new.map(Item::new));
+        for item in self.items[known..].iter_mut().rev().take(MARKED) {
+            let kept = notes::kept(self.config, &item.change);
+            item.notes.0 = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
+        }
     }
 
     pub fn following(&self) -> (usize, usize) {
@@ -147,22 +159,12 @@ impl News {
 
     pub fn tick(&mut self) {
         self.end_looks(JoinHandle::is_finished);
-        let mut unasked: Vec<usize> = self.ahead().collect();
-        // Notes kept from last time need no request, so they don't count.
-        unasked.retain(|&i| !self.has_kept(i));
         let fetching = self.items.iter().filter(|item| item.notes.is_waiting()).count();
-        for i in unasked.into_iter().take(AT_ONCE.saturating_sub(fetching)) {
+        let unasked = self.ahead().filter(|&i| !self.items[i].notes.is_asked());
+        let next: Vec<usize> = unasked.take(AT_ONCE.saturating_sub(fetching)).collect();
+        for i in next {
             self.fetch(i);
         }
-    }
-
-    pub fn has_kept(&mut self, i: usize) -> bool {
-        let Item { change, notes, .. } = &mut self.items[i];
-        if notes.0.is_none() {
-            let kept = notes::kept(self.config, change);
-            notes.0 = kept.map(|kept| Arc::new(OnceLock::from(Ok(kept))));
-        }
-        notes.0.is_some()
     }
 
     pub fn fetch(&mut self, i: usize) -> Answer<Notes> {

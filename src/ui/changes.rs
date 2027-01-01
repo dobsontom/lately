@@ -58,7 +58,7 @@ impl ChangesView {
             self.notes.reset();
         }
         if let Some(i) = selected
-            && (news.has_kept(i) || self.moved.is_none_or(|moved| moved.elapsed() >= REST))
+            && self.moved.is_none_or(|moved| moved.elapsed() >= REST)
         {
             news.fetch(i);
         }
@@ -143,8 +143,7 @@ impl ChangesView {
         if let Some(item) = selected
             && matches!(item.notes.get(), Some(Ok(_)))
         {
-            let is_asked = item.explanation.is_waiting() || item.explanation.get().is_some();
-            if news.config.settings.explain.is_some() && !is_asked {
+            if news.config.settings.explain.is_some() && !item.explanation.is_asked() {
                 hints.push(("e", "ask what affects my config"));
             }
             hints.push(("o", "open in browser"));
