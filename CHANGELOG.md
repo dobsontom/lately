@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/dobsontom/lately/compare/v0.4.0...v0.4.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ui:** recognise errors from Git, apt, pnpm, and others ([9516a47](https://github.com/dobsontom/lately/commit/9516a476f3927233d5e37d95797a9f53ae508e3c))
+
 ## [0.4.0](https://github.com/dobsontom/lately/compare/v0.3.2...v0.4.0) (2027-01-01)
 
 
