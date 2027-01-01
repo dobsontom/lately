@@ -91,6 +91,11 @@ source = "https://github.com/openai/codex"
 update = "~/.local/bin/codex update"
 package.codex-cli.config_name = "codex"
 
+[deno]
+versions = "~/.deno/bin/deno -V"
+source = "https://github.com/denoland/deno"
+update = "~/.deno/bin/deno upgrade"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
