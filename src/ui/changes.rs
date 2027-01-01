@@ -144,12 +144,12 @@ impl ChangesView {
             && matches!(item.notes.get(), Some(Ok(_)))
         {
             if news.config.settings.explain.is_some() && !item.explanation.is_asked() {
-                hints.push(("e", "ask what affects my config"));
+                hints.push(("e", "ask what affects your config"));
             }
             hints.push(("o", "open in browser"));
         }
         if !self.filter.is_empty() {
-            hints.push(("esc", "show all"));
+            hints.push(("esc", "clear the filter"));
         }
         hints.extend(self.notes.hints());
         hints.push(("/", "filter"));
@@ -174,7 +174,7 @@ impl ChangesView {
                 self.laid_out.insert(kept.unwrap_or_else(lay_out)).2.clone()
             }
             Some(Err(error)) => error.lines().map(|line| line.to_string().dim().into()).collect(),
-            None => vec!["fetching…".dim().into()],
+            None => vec![Line::from(vec![spinner().cyan(), " reading release notes".dim()])],
         });
         let change = &item.change;
         let (name, tool, age) = (&change.name, &change.tool, text::age(change.time));
@@ -233,18 +233,18 @@ fn explanation_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(bar.width());
     let answer: Vec<Line> = match item.explanation.get() {
         None if item.explanation.is_waiting() => {
-            vec![format!("{} reading these beside your config", spinner()).magenta().into()]
+            vec![Line::from(vec![spinner().magenta(), " reading these beside your config".dim()])]
         }
         None => return Vec::new(),
         Some(Err(error)) => error.lines().map(|line| line.to_string().red().into()).collect(),
         Some(Ok(text)) => markdown::lines(text, "", inner),
     };
-    let mut lines = vec!["What this means for your config".magenta().bold().into()];
+    let mut lines = vec!["what this means for your config".magenta().bold().into()];
     lines.extend(answer.into_iter().flat_map(|line| text::wrap(line, 0, inner)));
     for line in &mut lines {
         line.spans.insert(0, bar.clone());
     }
-    let rule = format!("{:─<width$}", "── Release notes ");
+    let rule = format!("{:─<width$}", "── release notes ");
     lines.extend([Line::default(), rule.dim().into(), Line::default()]);
     lines
 }

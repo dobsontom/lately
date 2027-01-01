@@ -85,14 +85,15 @@ impl RunView {
         let failed = in_state(State::Failed).count();
         let mut spans = vec![
             spinner().cyan(),
-            format!(" {over}/{} · {}", asked().count(), duration(self.runner.elapsed)).into(),
+            format!(" {over}/{}", asked().count()).bold(),
+            format!(" · {}", duration(self.runner.elapsed)).dim(),
         ];
         if failed > 0 {
-            spans.push(format!(" · {failed} failed").red());
+            spans.push(format!("  {failed} failed").red().bold());
         }
         let running: Vec<&str> =
             in_state(State::Running).map(|job| job.tool.name.as_str()).collect();
-        spans.push(format!("   {}", running.join(" · ")).dim());
+        spans.push(format!("  {}", running.join(" · ")).dim());
         spans
     }
 
@@ -144,7 +145,7 @@ impl RunView {
         let log: Vec<Line> = log.map(report::log_line).collect();
         if log.is_empty() {
             if changes.is_empty() {
-                changes.push(self.nothing_logged(i).into());
+                changes.push(self.nothing_logged(i).dim().into());
             }
             return self.text.draw(frame, right, &title, changes, false);
         }

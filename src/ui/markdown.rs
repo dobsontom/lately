@@ -40,7 +40,7 @@ pub fn lines(text: &str, home: &str, width: usize) -> Vec<Line<'static>> {
         }
         let style = match heading {
             _ if is_breaking(raw) => Style::new().yellow().bold(),
-            Some((level, _)) if Some(level) == top_level => Style::new().cyan().bold(),
+            Some((level, _)) if Some(level) == top_level => Style::new().bold().underlined(),
             Some(_) => Style::new().bold(),
             None => Style::new(),
         };

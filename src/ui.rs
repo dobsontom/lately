@@ -35,10 +35,10 @@ const RUN_HELP: &[Hint] = &[
     ("enter", "read what the selected step brought"),
 ];
 const HELP: &[Hint] = &[
-    ("j k", "select, or scroll the text once inside it"),
-    ("l h", "move into the text beside the list, and back"),
-    ("^d ^u", "scroll by half a page"),
-    ("g G", "scroll to the top or the end"),
+    ("j/k", "select, or scroll the text once inside it"),
+    ("l/h", "move into the text beside the list, and back"),
+    ("^d/^u", "scroll by half a page"),
+    ("g/G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),
     ("e", "ask what in them affects your config"),
     ("/", "filter the changes by name or tool"),
@@ -306,11 +306,13 @@ impl App {
         if !self.news.is_looking() {
             let (packages, tools) = self.news.following();
             if tools > 0 {
-                lines.push(format!("Following {packages} packages from {tools} tools.").into());
-                lines.push(Line::default());
+                let following = format!("following {packages} packages from {tools} tools");
+                lines.extend([following.dim().into(), Line::default()]);
             }
-            lines.push("Nothing has changed yet. Once something does, it will be here with".into());
-            lines.push("its release notes, however it was updated.".into());
+            lines.extend([
+                "nothing has changed yet, but once something does it will be here".dim().into(),
+                "with its release notes, however it was updated".dim().into(),
+            ]);
         }
         let block = pane("changes", true);
         frame.render_widget(Paragraph::new(lines).block(block), area);
@@ -320,18 +322,23 @@ impl App {
         match &self.prompt {
             Prompt::None => {}
             Prompt::Message(message) => return format!(" {message}").yellow().into(),
-            Prompt::Help => return " any key goes back".dim().into(),
-            Prompt::Filter => return format!(" /{}▏", self.changes.filter).into(),
+            Prompt::Help => return vec![" any key".magenta(), " goes back".dim()].into(),
+            Prompt::Filter => {
+                return vec![" /".magenta(), format!("{}▏", self.changes.filter).into()].into();
+            }
             Prompt::Quit => {
-                return " still running: q again cancels what is left, any other key carries on"
-                    .yellow()
-                    .into();
+                let mut line = Line::from(" still running ".yellow());
+                line.extend(hint("q", "cancel what is left"));
+                line.extend(hint("any other key", "carry on"));
+                return line;
             }
         }
         if self.quit == Quit::Stopping {
             let running = self.run.runner.jobs.iter().filter(|job| job.state == State::Running);
             let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>().join(", ");
-            return format!(" stopping {names}: q again leaves it running").yellow().into();
+            let mut line = Line::from(format!(" stopping {names} ").yellow());
+            line.extend(hint("q", "leave it running"));
+            return line;
         }
         let mut hints = match self.view {
             View::Run => self.run.hints(&self.news),
@@ -339,8 +346,7 @@ impl App {
         };
         if self.has_updates() {
             let other = match self.view {
-                View::Run => "all changes",
-                View::Changes if self.run.runner.has_run() => "back to the update",
+                View::Run => "changes",
                 View::Changes => "update",
             };
             hints.push(("tab", other));
@@ -349,16 +355,16 @@ impl App {
     }
 }
 
+fn hint(key: &str, does: &str) -> [Span<'static>; 2] {
+    [format!(" {key}").magenta(), format!(" {does} ").dim()]
+}
+
 /// Drops hints from the end where there is no room, so callers put the most useful
 /// first.
 fn fit_hints(mut hints: Vec<Hint>, width: usize) -> Line<'static> {
     let line = |hints: &[Hint]| {
-        let last = [("?", "all keys"), ("q", "quit")];
-        let spans = hints
-            .iter()
-            .chain(&last)
-            .flat_map(|(key, does)| [format!(" {key}").cyan(), format!(" {does} ").dim()]);
-        Line::from_iter(spans)
+        let last = [("?", "help"), ("q", "quit")];
+        Line::from_iter(hints.iter().chain(&last).flat_map(|(key, does)| hint(key, does)))
     };
     while line(&hints).width() > width && hints.pop().is_some() {}
     line(&hints)
