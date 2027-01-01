@@ -152,7 +152,7 @@ impl RunView {
             let height = u16::try_from(changes.len() + 2).unwrap_or(u16::MAX);
             let height = Constraint::Length(height.min(right.height / 2));
             let [top, bottom] = Layout::vertical([height, Constraint::Min(3)]).areas(right);
-            frame.render_widget(Paragraph::new(changes).block(pane(&title)), top);
+            frame.render_widget(Paragraph::new(changes).block(pane(&title, false)), top);
             (right, title) = (bottom, "log".into());
         }
         self.text.draw(frame, right, &title, log, true);

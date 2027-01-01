@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, HighlightSpacing, List, Padding, Paragraph};
 
@@ -73,7 +73,7 @@ impl TextPane {
         lines: Vec<Line<'static>>,
         from_end: bool,
     ) {
-        let block = focusable(title, self.is_focused);
+        let block = pane(title, self.is_focused);
         let inner = block.inner(area);
         let fit = |line| wrap(line, 0, inner.width.into());
         let lines: Vec<Line> = lines.into_iter().flat_map(fit).collect();
@@ -95,17 +95,20 @@ pub fn split(area: Rect, list_width: u16) -> [Rect; 2] {
     sides.areas(area)
 }
 
-pub fn pane(title: &str) -> Block<'static> {
+pub fn pane(title: &str, is_focused: bool) -> Block<'static> {
+    let (border, title_style) = if is_focused {
+        (Style::new().cyan(), Style::new().cyan())
+    } else {
+        // Not dim, as some terminals show only one of bold and dim, and which one
+        // changes with what was drawn before it. Themes disagree on their own grey.
+        (Style::new().dim(), Style::new().fg(Color::Indexed(244)).not_dim())
+    };
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().dim())
-        .title(format!(" {title} ").bold())
+        .border_style(border)
+        .title_style(title_style.bold())
+        .title(format!(" {title} "))
         .padding(Padding::horizontal(1))
-}
-
-fn focusable(title: &str, is_focused: bool) -> Block<'static> {
-    let block = pane(title);
-    if is_focused { block.border_style(Style::new().cyan()) } else { block }
 }
 
 /// The selected row's bar reaches both borders, so the space inside them is part
@@ -122,7 +125,7 @@ pub fn list(
         None => Style::new().fg(Color::Reset).reversed(),
     };
     List::new(rows)
-        .block(focusable(title, is_focused).padding(Padding::ZERO))
+        .block(pane(title, is_focused).padding(Padding::ZERO))
         .highlight_symbol(" ")
         .highlight_spacing(HighlightSpacing::Always)
         .highlight_style(selected.not_dim())

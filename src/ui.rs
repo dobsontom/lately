@@ -285,7 +285,7 @@ impl App {
             .keys()
             .map(|(key, does)| Line::from(vec![format!("{key:<8}").cyan(), (*does).into()]))
             .collect();
-        frame.render_widget(Paragraph::new(lines).block(pane("keys")), area);
+        frame.render_widget(Paragraph::new(lines).block(pane("keys", false)), area);
     }
 
     fn keys(&self) -> impl Iterator<Item = &'static Hint> {
@@ -304,7 +304,8 @@ impl App {
             lines.push("Nothing has changed yet. Once something does, it will be here with".into());
             lines.push("its release notes, however it was updated.".into());
         }
-        frame.render_widget(Paragraph::new(lines).block(pane("changes")), area);
+        let block = pane("changes", true);
+        frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 
     fn footer(&self, width: usize) -> Line<'static> {
