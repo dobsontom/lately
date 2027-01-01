@@ -80,6 +80,11 @@ versions = "~/.bun/bin/bun --version"
 source = "https://github.com/oven-sh/bun"
 update = "~/.bun/bin/bun upgrade"
 
+[claude]
+versions = "~/.local/bin/claude --version"
+source = "https://github.com/anthropics/claude-code"
+update = "~/.local/bin/claude update"
+
 # [settings]
 # check = "nvim --headless +qa"
 # hide = "a warning you already know about"
