@@ -4,11 +4,11 @@ Update your tools, and see what changed and whether it matters to you.
 
 Lately runs all your updates at once, whichever package manager they're for:
 
-![Eight tools updating, with most finished, beside the new versions so far and one marked as a breaking change](assets/update.png)
+![Ten tools updating, with most finished, beside the new versions so far and one marked as a breaking change](assets/update.png)
 
 Then it shows you what changed, with the release notes alongside and breaking changes marked:
 
-![A list of changes by date, beside what lazygit's new release means for the user's config and its release notes](assets/changes.png)
+![The latest changes, beside the effect of bat's new release on the user's config and its release notes](assets/changes.png)
 
 ## Features
 
@@ -21,7 +21,7 @@ Then it shows you what changed, with the release notes alongside and breaking ch
 - Sees changes made outside it too, whether by you, another program, or a tool updating itself.
 - Finds the release notes for every version in between, from the project's GitHub releases, its
   changelog, or its commits.
-- Can ask a language model what in the notes affects your own config.
+- Can ask a language model which changes affect your own config, and how.
 
 ## Installation
 
@@ -39,13 +39,14 @@ has the binaries too, and a script that installs the right one.
 
 | Command         | Does                                                        |
 | --------------- | ----------------------------------------------------------- |
-| `lately`        | shows every change, newest first, beside its release notes  |
+| `lately`        | shows the latest changes, beside their release notes        |
 | `lately NAME`   | shows only that tool, or packages with `NAME` in their name |
 | `lately update` | runs your updates, and shows what they changed              |
 
 The first run writes a config to start from, and records what you have. Changes appear from the
-second. You can start an update from `lately` too, in full or one step at a time. Press `?` for what
-the keys and symbols mean.
+second. In `lately`, press `u` to run your updates, `m` to show more (older changes), and `?` for
+what the other keys and the symbols mean. To copy from a log or some release notes, `e` opens them
+in your `$EDITOR`. `lately up` and `lately upgrade` do the same as `lately update`.
 
 An update leaves a summary behind when you close it:
 
@@ -85,7 +86,7 @@ Commands run with `sh`, from the config's own folder. A tool that isn't installe
 | `update`     | a command that updates everything the tool has                                   |
 | `about`      | a few words on what the update does, to show in place of the command             |
 | `after`      | the tools above this one whose updates have to finish before its own starts      |
-| `can_cancel` | `false` if the update isn't safe to stop half way                                |
+| `can_cancel` | `false` if the update isn't safe to cancel half way                              |
 | `when`       | a shell test that has to pass for the tool to be used, such as `test -d ~/.tmux` |
 | `package`    | [exceptions for single packages](#exceptions-for-a-package)                      |
 
@@ -111,7 +112,7 @@ package.neovim = { changelog = "runtime/doc/news.txt", config_name = "nvim" }
 | Option                | Set it to                                           |
 | --------------------- | --------------------------------------------------- |
 | `source`, `changelog` | what to use for this package in place of the tool's |
-| `config_name`         | what your config calls it, if that isn't its name   |
+| `config_name`         | the word to search your config for, if not its name |
 
 ### Settings
 
@@ -126,16 +127,25 @@ The `[settings]` table is for everything that isn't about one tool:
 | `explain`         | a command that reads a prompt and prints an answer, such as `claude --print`                |
 | `config`          | the folders, each in a Git repo, with the config `explain` is about                         |
 
-With `explain` set, `e` asks what in the open release notes affects you. It sends that command the
-notes, the files under `config` that are named after the tool, and the lines around each mention of
-it in the rest. Files Git doesn't track are never sent, as that is where secrets tend to be. Nothing
-is sent until you press `e`.
+With both `explain` and `config` set, `c` checks if the open release notes affect you, and `C`
+checks every unchecked change in the list, newest first. Press `m` first to include older ones, or
+quit to stop.
+
+Each check searches `config` for the package's name, or its `config_name`, as a whole word and
+without an ending such as `-nightly`. It sends that command the notes, every file with that name or
+in a folder with it, and the lines around each mention in the rest. Nothing is sent for a tool that
+your config doesn't mention, or until you press one of those keys. Markdown is skipped, and files
+Git doesn't track are never sent, as that is where secrets tend to be.
+
+At most 300 kB of your config is sent, and the answer says so if there was more.
+
+Lately keeps the answers, so change your config and it won't know. Press `c` to check one again.
 
 ## Files
 
 Lately keeps what it has seen in `~/.local/state/lately`, along with the log of each update, and the
-release notes it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
-and `XDG_CACHE_HOME`.
+release notes and answers it has fetched in `~/.cache/lately`. It follows `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME`, and `XDG_CACHE_HOME`.
 
 ## Troubleshooting
 

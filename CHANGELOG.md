@@ -20,4 +20,13 @@
 
 ## 0.1.0 (2026-12-31)
 
-The first release.
+The first release of Lately, which runs the updates for all your tools at once, then shows you what
+changed beside the release notes.
+
+* Updates anything that a command can: package managers, plugins, or your own scripts.
+* Runs updates side by side, in the order you need. You can cancel one or run it again while the
+  others carry on.
+* Picks out the warnings from each update, and can check that things still work afterwards.
+* Sees changes made outside it too, whether by you, another program, or a tool updating itself.
+* Finds the release notes for every version in between, and marks likely breaking changes.
+* Can ask a language model what in the notes affects your own config.
