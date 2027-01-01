@@ -10,6 +10,7 @@ use ratatui::widgets::ListState;
 
 use super::markdown;
 use super::widgets::{Hint, TextPane, list, row, spinner, split};
+use crate::explain::Explanation;
 use crate::history::Change;
 use crate::news::{Item, News};
 use crate::text;
@@ -132,6 +133,18 @@ impl ChangesView {
             .map_err(|error| format!("could not run {opener}: {error}"))
     }
 
+    pub fn text(&self, news: &News) -> Result<String, String> {
+        let i = self.selected(news).ok_or("there is nothing here to open")?;
+        let Item { notes, explanation, .. } = &news.items[i];
+        let notes = &notes.value().ok_or("there are no release notes to open")?.text;
+        Ok(match explanation.value() {
+            Some(Explanation { text, .. }) => {
+                format!("# Effect on your config\n\n{text}\n\n# Release notes\n\n{notes}")
+            }
+            None => notes.clone(),
+        })
+    }
+
     pub fn type_in(&mut self, key: KeyEvent) -> bool {
         self.moved = Some(Instant::now());
         match key.code {
@@ -173,7 +186,7 @@ impl ChangesView {
             hints.push(("esc", "clear filter"));
         }
         if selected.is_some() {
-            hints.push(("o", "open in browser"));
+            hints.extend([("e", "open in editor"), ("o", "open in browser")]);
         }
         hints.extend(self.notes.hints());
         hints.push(("/", "filter"));

@@ -8,7 +8,7 @@ use ratatui::widgets::{ListState, Paragraph};
 use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
-use crate::runner::{Runner, State};
+use crate::runner::{Job, Runner, State};
 use crate::text::duration;
 
 const LIST_WIDTH: u16 = 32;
@@ -71,6 +71,25 @@ impl RunView {
         self.runner.run(step).map_err(|error| format!("{error:#}"))
     }
 
+    pub fn text(&self, news: &News) -> Result<String, String> {
+        let lines: Vec<Line> = match self.selected_job() {
+            None => report::run_lines(&self.runner, news, usize::MAX, None),
+            Some(i) => {
+                let job = &self.runner.jobs[i];
+                let mut lines = about_changes(job, news);
+                if !lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                lines.extend(job.log.all_lines().map(Line::from));
+                lines
+            }
+        };
+        if lines.is_empty() {
+            return Err("there is nothing here to open".into());
+        }
+        Ok(lines.iter().map(|line| line.to_string().trim_end().to_owned() + "\n").collect())
+    }
+
     pub fn change_to_open(&self, news: &News) -> Option<usize> {
         let jobs = &self.runner.jobs;
         let jobs = self.selected_job().map_or(&jobs[..], |i| &jobs[i..=i]);
@@ -108,7 +127,17 @@ impl RunView {
             hints.push(("u", "update all"));
         }
         if self.change_to_open(news).is_some() {
-            hints.push(("enter", "release notes"));
+            hints.push(("enter", "read release notes"));
+        }
+        let has_text = match job {
+            Some(job) => {
+                let has_log = job.log.all_lines().next().is_some();
+                has_log || !job.changes.is_empty() || !job.suspects.is_empty()
+            }
+            None => !self.runner.jobs.iter().all(report::is_quiet),
+        };
+        if has_text {
+            hints.push(("e", "open in editor"));
         }
         hints.extend(self.text.hints());
         hints
@@ -137,8 +166,7 @@ impl RunView {
         } else {
             format!("{} · {about}", job.tool.name)
         };
-        let mut changes = report::change_lines(&job.changes, news, 0);
-        changes.extend(report::suspect_lines(job, news));
+        let mut changes = about_changes(job, news);
         let log = job.log.all_lines().skip(job.log.lines.len().saturating_sub(LOG_LINES));
         let log: Vec<Line> = log.map(report::log_line).collect();
         if log.is_empty() {
@@ -220,4 +248,10 @@ fn count(changes: usize) -> Span<'static> {
         1 => "1 change".cyan(),
         _ => format!("{changes} changes").cyan(),
     }
+}
+
+fn about_changes(job: &Job, news: &News) -> Vec<Line<'static>> {
+    let mut lines = report::change_lines(&job.changes, news, 0);
+    lines.extend(report::suspect_lines(job, news));
+    lines
 }

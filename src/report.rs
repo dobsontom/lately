@@ -184,6 +184,11 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
 }
 
 pub fn all_quiet(runner: &Runner) -> bool {
-    let is_quiet = |job: &Job| job.changes.is_empty() && job.notices.is_empty();
     runner.jobs.iter().all(|job| job.state == State::Passed && is_quiet(job))
+}
+
+/// Whether `run_lines` has nothing to say about it.
+pub fn is_quiet(job: &Job) -> bool {
+    let is_bad = matches!(job.state, State::Failed | State::Cancelled);
+    !is_bad && job.changes.is_empty() && job.notices.is_empty()
 }

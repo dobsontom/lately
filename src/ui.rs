@@ -1,4 +1,5 @@
 mod changes;
+mod editor;
 mod markdown;
 mod run;
 mod widgets;
@@ -41,6 +42,7 @@ const HELP: &[Hint] = &[
     ("^d/^u", "scroll by half a page"),
     ("g/G", "scroll to the top or the end"),
     ("o", "open the release notes in a browser"),
+    ("e", "open the text in your editor, to search or copy it"),
     ("c", "check if the selected change affects your config"),
     ("C", "check every unchecked change in the list"),
     ("/", "filter the changes by name or tool"),
@@ -76,6 +78,8 @@ pub struct App {
     changes: ChangesView,
     run: RunView,
     view: View,
+    /// The ending of the file to give the editor, and what goes in it.
+    to_edit: Option<(&'static str, String)>,
     is_used: bool,
     prompt: Prompt,
     quit: Quit,
@@ -93,6 +97,7 @@ impl App {
             changes: ChangesView::new(filter),
             run: RunView::new(runner),
             view,
+            to_edit: None,
             is_used: false,
             prompt: Prompt::None,
             quit: Quit::No,
@@ -133,6 +138,11 @@ impl App {
                 wait = Duration::ZERO;
                 if let Some(key) = event::read()?.as_key_press_event() {
                     self.press(key);
+                }
+                if let Some((ending, text)) = self.to_edit.take()
+                    && let Err(error) = editor::open(terminal, ending, &text, || self.tick())
+                {
+                    self.prompt = Prompt::Message(format!("{error:#}"));
                 }
             }
         }
@@ -178,6 +188,12 @@ impl App {
     fn act_on(&mut self, key: KeyEvent) -> Result<(), String> {
         match (key.code, self.view) {
             (KeyCode::Char('?'), _) => self.prompt = Prompt::Help,
+            (KeyCode::Char('e'), View::Run) => {
+                self.to_edit = Some((".log", self.run.text(&self.news)?));
+            }
+            (KeyCode::Char('e'), View::Changes) => {
+                self.to_edit = Some((".md", self.changes.text(&self.news)?));
+            }
             (KeyCode::Tab | KeyCode::BackTab, View::Run) => self.show(View::Changes),
             (KeyCode::Enter, View::Run) => {
                 let change = self.run.change_to_open(&self.news);
