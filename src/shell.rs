@@ -26,7 +26,7 @@ pub fn answer(command: &mut Command, input: &str) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("could not run {program}"))?;
+        .with_context(|| format!("could not run `{program}`"))?;
     let mut stdin = child.stdin.take().expect("piped");
     // Sent while its output is read, since a command can stop reading until what
     // it has printed is taken.

@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 
 use crate::news::{Item, News};
 use crate::runner::{Job, Runner, State};
-use crate::text::{duration, notice, wrap};
+use crate::text::{count, duration, notice, wrap};
 
 pub fn print(runner: &Runner, news: &News, failure_lines: usize) {
     let mut lines = run_lines(runner, news, failure_lines, None);
@@ -62,7 +62,7 @@ pub fn run_lines(
         let about = outcome(job).into_iter().chain(from_log(job, news, failure_lines, width));
         for (i, line) in about.enumerate() {
             let (mark, name) =
-                if i > 0 { (" ".into(), "") } else { (icon(job, news), job.tool.name.as_str()) };
+                if i > 0 { (" ".into(), "") } else { (icon(job), job.tool.name.as_str()) };
             lines.push(label(mark, name, name_width).into_iter().chain(line.spans).collect());
         }
     }
@@ -103,7 +103,7 @@ fn from_log(
         // Only outside the interface, which has the whole log a key away.
         let place =
             if width.is_none() { format!(" in {}", job.log.path.display()) } else { String::new() };
-        lines.push(format!("… {hidden} earlier lines{place}").dim().into());
+        lines.push(format!("… {}{place}", count(hidden, "earlier line")).dim().into());
     }
     lines.extend(log.into_iter().skip(hidden).map(log_line));
     lines.extend(suspect_lines(job, news));
@@ -145,12 +145,11 @@ fn label(mark: Span<'static>, name: &str, width: usize) -> [Span<'static>; 2] {
     [mark, format!(" {name:<width$}  ").bold()]
 }
 
-pub fn icon(job: &Job, news: &News) -> Span<'static> {
-    let is_breaking = || job.changes.iter().any(|&i| news.items[i].is_breaking());
+pub fn icon(job: &Job) -> Span<'static> {
     match job.state {
         State::Idle => " ".into(),
         State::Waiting | State::Running => "·".dim(),
-        State::Passed if is_breaking() || !job.notices.is_empty() => "!".yellow().bold(),
+        State::Passed if !job.notices.is_empty() => "!".yellow().bold(),
         State::Passed => "✓".green(),
         State::Failed => "✗".red(),
         State::Cancelled => "⊘".yellow(),
@@ -176,7 +175,7 @@ pub fn verdict(runner: &Runner, news: &News) -> Line<'static> {
         () if failed > 0 => format!("✗ {counts}").red(),
         () if cancelled + running > 0 => format!("⊘ {counts}").yellow(),
         () if !counts.is_empty() => format!("✓ {counts}").green(),
-        () if all_quiet(runner) => "✓ everything up to date".green(),
+        () if all_quiet(runner) => "✓ everything is up to date".green(),
         () => "✓ done".green(),
     };
     let time = format!(" · {}", duration(runner.elapsed));

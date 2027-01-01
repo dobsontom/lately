@@ -55,18 +55,6 @@ impl TextPane {
         true
     }
 
-    pub fn hints(&self) -> Vec<Hint> {
-        let mut hints = if self.is_focused {
-            vec![("j/k", "scroll"), ("h", "back to the list")]
-        } else {
-            vec![("j/k", "select"), ("l", "into the text")]
-        };
-        if self.max > 0 {
-            hints.insert(0, ("^d/^u", "scroll"));
-        }
-        hints
-    }
-
     pub fn draw(
         &mut self,
         frame: &mut Frame,

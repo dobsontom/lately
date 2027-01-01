@@ -2,14 +2,14 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{ListState, Paragraph};
 
 use super::widgets::{Hint, SIDE_BY_SIDE, TextPane, list, pane, row, spinner, split};
 use crate::news::News;
 use crate::report;
 use crate::runner::{Job, Runner, State};
-use crate::text::duration;
+use crate::text::{count, duration};
 
 const LIST_WIDTH: u16 = 32;
 /// Only the end of a log is drawn, since it is wrapped again on every frame.
@@ -52,7 +52,7 @@ impl RunView {
             (KeyCode::Char('r'), None) => return Err("select a step to run it".into()),
             (KeyCode::Char('x'), Some((i, job))) if job.can_cancel() => self.runner.cancel(i),
             (KeyCode::Char('x'), Some((_, job))) if job.state == State::Running => {
-                return Err(format!("{} is not safe to stop half way", job.tool.name));
+                return Err(format!("{} is not safe to cancel half way", job.tool.name));
             }
             (KeyCode::Char('x'), _) => {
                 return Err("select a running or waiting step to cancel it".into());
@@ -136,7 +136,6 @@ impl RunView {
         if has_text {
             hints.push(("e", "open in editor"));
         }
-        hints.extend(self.text.hints());
         hints
     }
 
@@ -189,14 +188,18 @@ impl RunView {
             let icon = match job.state {
                 State::Running if job.cancelled.is_some() => spinner().yellow(),
                 State::Running => spinner().cyan(),
-                _ => report::icon(job, news),
+                _ => report::icon(job),
             };
             let detail = match (job.state, &self.runner.waits_for(i)[..]) {
                 (State::Idle, _) | (State::Waiting, []) => "".into(),
                 (State::Waiting, [name]) => format!("after {name}").dim(),
                 (State::Waiting, names) => format!("after {} others", names.len()).dim(),
                 (State::Running, _) => duration(job.elapsed).dim(),
-                (State::Passed, _) => count(job.changes.len()),
+                (State::Passed, _) if job.changes.iter().any(|&i| news.items[i].is_breaking()) => {
+                    format!("! {}", count(job.changes.len(), "change")).yellow()
+                }
+                (State::Passed, _) if job.changes.is_empty() => "".into(),
+                (State::Passed, _) => count(job.changes.len(), "change").cyan(),
                 (State::Failed, _) => "failed".red(),
                 (State::Cancelled, _) => "cancelled".yellow(),
             };
@@ -215,13 +218,13 @@ impl RunView {
         }
         if !self.runner.has_run() {
             let all = ["u".magenta(), " updates everything, ".dim()];
-            let one = ["r".magenta(), " only the step you select".dim()];
+            let one = ["r".magenta(), " only the selected step".dim()];
             return vec![Line::from_iter(all.into_iter().chain(one))];
         }
         let status = match () {
-            () if !self.runner.is_done() => "nothing yet",
+            () if !self.runner.is_done() => "nothing has changed yet",
             () if report::all_quiet(&self.runner) => "everything is up to date",
-            () => "nothing changed",
+            () => "nothing has changed",
         };
         vec![status.dim().into()]
     }
@@ -236,14 +239,6 @@ impl RunView {
             (State::Failed, _) => "failed without printing anything".into(),
             (State::Cancelled, _) => "cancelled before it printed anything".into(),
         }
-    }
-}
-
-fn count(changes: usize) -> Span<'static> {
-    match changes {
-        0 => "".into(),
-        1 => "1 change".cyan(),
-        _ => format!("{changes} changes").cyan(),
     }
 }
 

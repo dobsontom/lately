@@ -147,7 +147,7 @@ impl ChangesView {
             .stderr(Stdio::null())
             .spawn()
             .map(drop)
-            .map_err(|error| format!("could not run {opener}: {error}"))
+            .map_err(|error| format!("could not run `{opener}`: {error}"))
     }
 
     pub fn text(&self, news: &News) -> Result<String, String> {
@@ -219,8 +219,6 @@ impl ChangesView {
         if selected.is_some() {
             hints.extend([("e", "open in editor"), ("o", "open in browser")]);
         }
-        hints.extend(self.notes.hints());
-        hints.push(("/", "filter"));
         hints
     }
 
@@ -229,8 +227,8 @@ impl ChangesView {
         self.draw_list(frame, left, news);
 
         let Some(i) = self.selected(news) else {
-            let nothing = "nothing here has changed since it was first looked at".dim();
-            return self.notes.draw(frame, right, "notes", vec![nothing.into()], false);
+            let nothing = "no changes match this filter".dim();
+            return self.notes.draw(frame, right, "release notes", vec![nothing.into()], false);
         };
         let item = &news.items[i];
         let width = usize::from(right.width).saturating_sub(4);
@@ -242,7 +240,7 @@ impl ChangesView {
                 self.laid_out.insert(kept.unwrap_or_else(lay_out)).2.clone()
             }
             Some(Err(error)) => error.lines().map(|line| line.to_string().dim().into()).collect(),
-            None => vec![Line::from(vec![spinner().cyan(), " reading release notes".dim()])],
+            None => vec![Line::from(vec![spinner().cyan(), " loading release notes".dim()])],
         });
         let change = &item.change;
         let (name, tool, age) = (&change.name, &change.tool, text::age(change.time));

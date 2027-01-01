@@ -20,6 +20,7 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::news::{Item, News};
 use crate::report;
 use crate::runner::{Runner, State};
+use crate::text::count;
 use changes::ChangesView;
 use run::RunView;
 use widgets::{Hint, pane, spinner};
@@ -29,24 +30,26 @@ const TICK: Duration = Duration::from_millis(80);
 const RUN_TICK: Duration = Duration::from_millis(20);
 const FAILURE_LINES: usize = 12;
 
-const RUN_HELP: &[Hint] = &[
-    ("tab", "switch between the update and the changes"),
+const UPDATE_HELP: &[Hint] = &[
     ("u", "update everything"),
-    ("r", "run the selected step, for the first time or again"),
+    ("r", "run the selected step"),
     ("x", "cancel the selected step"),
-    ("enter", "read what the selected step brought"),
 ];
-const HELP: &[Hint] = &[
-    ("j/k", "select, or scroll the text once inside it"),
-    ("l/h", "move into the text beside the list, and back"),
-    ("^d/^u", "scroll by half a page"),
-    ("g/G", "go to the top or bottom"),
-    ("o", "open the release notes in a browser"),
-    ("m", "show more (older changes), or show less"),
-    ("e", "open the text in your editor, to search or copy it"),
+const CHANGES_HELP: &[Hint] = &[
     ("c", "check if the selected change affects your config"),
     ("C", "check every unchecked change in the list"),
-    ("/", "filter the changes by name or tool"),
+    ("enter", "read the release notes"),
+    ("m", "show more (older changes), or show less"),
+    ("/", "filter by name or tool, including older changes"),
+    ("o", "open the release notes in a browser"),
+];
+const GENERAL_HELP: &[Hint] = &[
+    ("j/k", "move through the list, or scroll the text"),
+    ("h/l", "switch between the list and the text"),
+    ("g/G", "go to the top or bottom"),
+    ("^d/^u", "scroll the text by half a page"),
+    ("e", "open the text in your editor, to search or copy it"),
+    ("tab", "switch between the update and changes views"),
     ("esc", "go back, or clear the filter"),
     ("q", "quit"),
 ];
@@ -294,7 +297,7 @@ impl App {
         }
         let doing = match () {
             () if self.news.is_looking() => Some("looking at what is installed"),
-            () if self.news.checking().next().is_some() => Some("reading release notes"),
+            () if self.news.checking().next().is_some() => Some("loading release notes"),
             () => None,
         };
         if let Some(doing) = doing {
@@ -330,21 +333,34 @@ impl App {
     }
 
     fn help(&self) -> Vec<Line<'static>> {
-        let line = |mark: Span, does: &'static str| {
-            let mark = Span::styled(format!("{:<8}", mark.content), mark.style);
-            Line::from(vec![mark, does.into()])
+        let keys = |hints: &[Hint]| {
+            let hints = hints.iter().filter(|(key, _)| self.has_updates() || *key != "tab");
+            hints.map(|(key, does)| (key.magenta(), *does)).collect()
         };
-        let run = if self.has_updates() { RUN_HELP } else { &[] };
-        let keys = run.iter().chain(HELP);
-        let mut lines = vec!["keys".bold().into()];
-        lines.extend(keys.map(|(key, does)| line(key.magenta(), does)));
-        lines.extend([
-            Line::default(),
-            "symbols".bold().into(),
-            line("!".yellow().bold(), "a likely breaking change, or a step's warning"),
-            line("✦".magenta(), "a change that affects your config"),
-            line("?".yellow().bold(), "a change that could not be checked against your config"),
-        ]);
+        let symbols = vec![
+            ("!".yellow().bold(), "a likely breaking change, or a step that gave a warning"),
+            ("✦".magenta(), "a change that affects your config"),
+            ("?".yellow().bold(), "a change that could not be checked against your config"),
+        ];
+        let mut groups = vec![
+            ("changes", keys(CHANGES_HELP)),
+            ("general", keys(GENERAL_HELP)),
+            ("symbols", symbols),
+        ];
+        if self.has_updates() {
+            groups.insert(0, ("update", keys(UPDATE_HELP)));
+        }
+        let mut lines = Vec::new();
+        for (name, rows) in groups {
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            for (i, (mark, does)) in rows.into_iter().enumerate() {
+                let name = if i == 0 { name } else { "" };
+                let mark = Span::styled(format!("{:<8}", mark.content), mark.style);
+                lines.push(vec![format!("{name:<10}").bold(), mark, does.into()].into());
+            }
+        }
         lines
     }
 
@@ -353,7 +369,8 @@ impl App {
         if !self.news.is_looking() {
             let (packages, tools) = self.news.following();
             if tools > 0 {
-                let following = format!("following {packages} packages from {tools} tools");
+                let (packages, tools) = (count(packages, "package"), count(tools, "tool"));
+                let following = format!("following {packages} from {tools}");
                 lines.extend([following.dim().into(), Line::default()]);
             }
             lines.extend([
@@ -384,7 +401,7 @@ impl App {
             let running = self.run.runner.jobs.iter().filter(|job| job.state == State::Running);
             let names = running.map(|job| job.tool.name.as_str()).collect::<Vec<_>>().join(", ");
             let mut line = Line::from(format!(" stopping {names} ").yellow());
-            line.extend(hint("q", "leave it running"));
+            line.extend(hint("q", "quit without waiting"));
             return line;
         }
         let mut hints = match self.view {
@@ -396,11 +413,8 @@ impl App {
             hints.insert(0, ("u", "update all"));
         }
         if self.has_updates() {
-            let other = match self.view {
-                View::Run => "changes",
-                View::Changes => "update",
-            };
-            hints.push(("tab", other));
+            let editor = hints.iter().position(|(key, _)| *key == "e");
+            hints.insert(editor.unwrap_or(hints.len()), ("tab", "switch view"));
         }
         fit_hints(hints, width)
     }

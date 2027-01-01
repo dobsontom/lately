@@ -66,7 +66,7 @@ fn find(tool: &Tool, change: &Change) -> Result<Notes> {
     }
     if text.len() > MAX_LENGTH {
         text.truncate(text.floor_char_boundary(MAX_LENGTH));
-        text.push_str("\n[cut here]");
+        text.push_str("\n[the rest was too long to show]");
     }
     Ok(Notes { text, url, is_breaking })
 }

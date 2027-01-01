@@ -146,7 +146,7 @@ fn update_plainly(mut news: News, mut runner: Runner) -> bool {
         for i in left.extract_if(.., |&mut i| runner.jobs[i].state.is_over()) {
             let job = &runner.jobs[i];
             let time = text::duration(job.elapsed);
-            let icon = report::icon(job, &news).content;
+            let icon = report::icon(job).content;
             report::say(format_args!("{icon} {} {time}", job.tool.name));
         }
         thread::sleep(TICK);
